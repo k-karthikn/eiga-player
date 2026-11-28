@@ -94,7 +94,11 @@ if not is_windows:
         # WebKitGTK's network process gets HTTPS from GIO's GNUTLS module.
         # Without these it uses GDummyTlsBackend and pages show
         # "TLS support is not available" inside the player window.
-        if name.startswith('gio_modules/') or name.startswith('libgnutls.so'):
+        if name.startswith((
+            'gio_modules/', 'libgnutls.so', 'libhogweed.so', 'libnettle.so',
+            'libp11-kit.so', 'libidn2.so', 'libunistring.so', 'libtasn1.so',
+            'libgmp.so',
+        )):
             return True
         if '/site-packages/' in source or 'lib-dynload' in source or '/lib/python3.' in source:
             return keep_data((name, src, None))
