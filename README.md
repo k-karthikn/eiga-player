@@ -150,7 +150,9 @@ On Windows:
 .\build.ps1 -Install    # also copy to %LOCALAPPDATA%\Programs\eiga-player
 ```
 
-CI builds Linux x86_64 and Windows x86_64 binaries from the same spec.
+CI builds Linux x86_64 and Windows x86_64 binaries from the same spec. The binary
+includes Python, yt-dlp, httpx, pywebview and hls.js; it does **not** bundle VLC,
+mpv, WebView2/WebKitGTK or a browser.
 
 ## Releases and version bumps
 
