@@ -30,8 +30,10 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
 - Tests stay offline: mock subprocess/webbrowser/httpx; never launch real playback.
 - Keep Windows + Linux compatibility; CI run steps use `bash`.
 - Keep the one-file binary lean: the spec excludes OS GTK/WebKitGTK/ICU libraries,
-  icon themes, locales and unused pywebview backends. Never re-add them; keep
-  Python, stdlib extensions, site-packages, `gi`, typelibs and `hls.min.js`.
+  icon themes, locales and unused pywebview backends. Never re-add them, but
+  always keep `libssl`/`libcrypto`: removing them breaks HTTPS with "TLS support
+  is not available". Also keep Python, stdlib extensions, site-packages, `gi`,
+  typelibs and `hls.min.js`.
 - Version is in `pyproject.toml` and `src/eiga_player/__init__.py`;
   `scripts/set_version.py` updates both. Every push to `main` auto-bumps the patch
   from the latest release and publishes assets; a pushed `vX.Y.Z` tag forces an
