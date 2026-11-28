@@ -67,8 +67,9 @@ class BackendTests(unittest.TestCase):
         with patch.object(backends.sys, "frozen", True, create=True), \
              patch.object(backends.sys, "executable", "/bin/eiga-player"):
             directory, environment = backends._ytdlp_shim()
+            name = "yt-dlp.cmd" if os.name == "nt" else "yt-dlp"
             try:
-                text = (Path(directory.name) / "yt-dlp").read_text(encoding="utf-8")
+                text = (Path(directory.name) / name).read_text(encoding="utf-8")
                 self.assertIn("--_yt-dlp", text)
                 self.assertNotIn("-m yt_dlp", text)
                 self.assertTrue(environment["PATH"].startswith(directory.name))
