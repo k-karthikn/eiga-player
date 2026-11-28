@@ -91,6 +91,11 @@ if not is_windows:
         # yt-dlp fail with "TLS support is not available" on cleaner Linux hosts.
         if name.startswith(('libssl.so', 'libcrypto.so')):
             return name in needed_ssl_libs
+        # WebKitGTK's network process gets HTTPS from GIO's GNUTLS module.
+        # Without these it uses GDummyTlsBackend and pages show
+        # "TLS support is not available" inside the player window.
+        if name.startswith('gio_modules/') or name.startswith('libgnutls.so'):
+            return True
         if '/site-packages/' in source or 'lib-dynload' in source or '/lib/python3.' in source:
             return keep_data((name, src, None))
         return name.startswith('gi/')
