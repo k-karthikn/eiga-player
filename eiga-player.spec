@@ -1,5 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -46,6 +48,28 @@ a = Analysis(
 )
 
 if not is_windows:
+    # Determine the exact OpenSSL libraries linked by this Python's _ssl module.
+    # Keeping all libssl/libcrypto variants adds several unnecessary MB.
+    needed_ssl_libs = set()
+    for dest, src, _ in a.binaries:
+        if not Path(str(dest)).name.startswith('_ssl'):
+            continue
+        try:
+            output = subprocess.check_output(
+                ['ldd', str(src)], text=True, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        for line in output.splitlines():
+            match = re.match(r'\s*(\S+)\s*=>', line)
+            if match:
+                lib = Path(match.group(1)).name
+                if lib.startswith(('libssl.so', 'libcrypto.so')):
+                    needed_ssl_libs.add(lib)
+    if not needed_ssl_libs:
+        needed_ssl_libs = {
+            'libssl.so.3', 'libcrypto.so.3', 'libssl.so.4', 'libcrypto.so.4',
+        }
+
     # GTK/WebKitGTK, ICU and icon themes are OS dependencies already installed
     # for the native window. Shipping them again duplicates ~65 MB in the binary.
     # Keep Python, stdlib extensions, site-packages, gi bindings and typelibs.
@@ -63,6 +87,10 @@ if not is_windows:
         source = str(src).replace('\\', '/')
         if name.startswith('libpython'):
             return True
+        # Python's _ssl extension needs these at runtime. Dropping them makes
+        # yt-dlp fail with "TLS support is not available" on cleaner Linux hosts.
+        if name.startswith(('libssl.so', 'libcrypto.so')):
+            return name in needed_ssl_libs
         if '/site-packages/' in source or 'lib-dynload' in source or '/lib/python3.' in source:
             return keep_data((name, src, None))
         return name.startswith('gi/')
