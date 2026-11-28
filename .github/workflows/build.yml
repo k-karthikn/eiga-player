@@ -111,6 +111,8 @@ jobs:
           if [[ "$RUNNER_OS" == "Linux" ]]; then
             pyi-archive_viewer -l dist/eiga-player | grep -q 'libssl.so'
             pyi-archive_viewer -l dist/eiga-player | grep -q 'libcrypto.so'
+            pyi-archive_viewer -l dist/eiga-player | grep -q 'gio_modules/libgiognutls.so'
+            pyi-archive_viewer -l dist/eiga-player | grep -q 'libgnutls.so'
           else
             pyi-archive_viewer -l dist/eiga-player.exe | grep -qi 'libssl-3.dll'
             pyi-archive_viewer -l dist/eiga-player.exe | grep -qi 'libcrypto-3.dll'
