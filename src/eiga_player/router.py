@@ -1,0 +1,54 @@
+"""The playback decision chain."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+from eiga_player import backends, browser, preflight, webview_player
+from eiga_player.models import PlayRequest
+
+
+def _status(message: str) -> None:
+    print(f"[eiga-player] {message}")
+
+
+def route(request: PlayRequest) -> bool:
+    """VLC by default, mpv for YouTube and as fallback, webview as last resort."""
+    if request.is_magnet:
+        return backends.open_torrent(request.url)
+
+    if request.is_youtube:
+        _status("YouTube link: using mpv directly.")
+        return backends.run_mpv(request).success
+
+    # Embed/watch pages must load as pages in the player window, never as the
+    # source of the <video> element in the loopback player page.
+    is_page = request.is_page
+    if not is_page:
+        result = preflight.probe(request)
+        if result.ok and result.html:
+            is_page = True
+            _status("Source returned a page: starting the player window.")
+        else:
+            if not result.ok:
+                _status(f"Preflight could not reach the media ({result.reason}); "
+                        "trying players anyway.")
+            vlc = backends.run_vlc(request)
+            if vlc.success:
+                return True
+            _status("VLC could not play it; trying mpv.")
+            mpv = backends.run_mpv(request)
+            if mpv.success:
+                return True
+            _status("mpv could not play it either; starting the player window.")
+    else:
+        _status("Embed/stream page: starting the player window.")
+
+    player_request = replace(request, kind="stream") if is_page else request
+    if webview_player.WebviewPlayer(player_request).play():
+        return True
+
+    _status("Webview player unavailable; using emergency browser fallback.")
+    if is_page:
+        return browser.open_page(request)
+    return browser.BrowserPlayer(request).serve()
