@@ -37,6 +37,8 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
   Removing either TLS stack breaks HTTPS with "TLS support is not available";
   the WebKit failure appears in the window, not the CLI. Also keep Python,
   stdlib extensions, site-packages, `gi`, typelibs and `hls.min.js`.
+- Do not UPX-compress Windows builds: Wine fails to initialize the compressed
+  `python314.dll` before the app starts. Linux binaries may stay UPX-compressed.
 - Version is in `pyproject.toml` and `src/eiga_player/__init__.py`;
   `scripts/set_version.py` updates both. Every push to `main` auto-bumps the patch
   from the latest release and publishes assets; a pushed `vX.Y.Z` tag forces an
