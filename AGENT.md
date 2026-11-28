@@ -30,6 +30,7 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
 - Tests stay offline: mock subprocess/webbrowser/httpx; never launch real playback.
 - Keep Windows + Linux compatibility; CI run steps use `bash`.
 - Version is in `pyproject.toml` and `src/eiga_player/__init__.py`;
-  `scripts/set_version.py` updates both. Pushing `vX.Y.Z` builds/publishes release
-  assets with that version (no manual version edit needed).
+  `scripts/set_version.py` updates both. Every push to `main` auto-bumps the patch
+  from the latest release and publishes assets; a pushed `vX.Y.Z` tag forces an
+  exact version.
 - Update README and tests with behavior changes. Do not modify `eiga-cli`.

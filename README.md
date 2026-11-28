@@ -154,16 +154,19 @@ CI builds Linux x86_64 and Windows x86_64 binaries from the same spec.
 
 ## Releases and version bumps
 
-Push a semantic tag to release a version — no manual file edits needed:
+**Every push to `main` publishes a release automatically.** CI reads the latest GitHub
+release tag and bumps the patch number (`v0.1.0` → `v0.1.1`), injects it into the
+binary, and uploads versioned assets. No manual tag or file edit is needed.
+
+To force an exact version instead, push a semantic tag:
 
 ```bash
-git tag v0.1.1
-git push origin v0.1.1
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
-The workflow injects `0.1.1` into the binary (`--version` reports it) and publishes
-`eiga-player-0.1.1-linux-x86_64` and `eiga-player-0.1.1-windows-x86_64.exe` as assets
-on that GitHub release. Normal branch builds use the version in `pyproject.toml`.
+A release then contains `eiga-player-0.2.0-linux-x86_64` and
+`eiga-player-0.2.0-windows-x86_64.exe`, and the binary reports `eiga-player 0.2.0`.
 
 ## Security notes
 
