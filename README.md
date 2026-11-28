@@ -1,0 +1,165 @@
+# eiga-player
+
+eiga-player is a **standalone tool built to handle different links and URLs in one
+place**. It removes the need for separate tools like VLC, mpv and a browser: give it
+a URL (or a JSON request) and it picks the right way to play it. It works on both
+**Windows and Linux**.
+
+You supply the URL — the tool does not scrape sites, search catalogues, or choose
+releases. It handles direct media files, HLS playlists, YouTube links, embed/watch
+pages and magnet links, including the headers, referer and cookies those URLs often
+need.
+
+## What it handles
+
+1. **YouTube links** → mpv directly, with yt-dlp support built in.
+2. **Direct media / HLS URLs** → VLC first, then mpv if VLC is missing or fails.
+3. **Embed / watch pages** → opened directly in a dedicated player window. They are
+   detected automatically from `/embed/`, `/watch`, `#watch`, `.html`, etc.; use
+   `--kind stream` if a site's URL needs help.
+4. **Magnet links** → handed to your operating system's torrent handler.
+5. If VLC and mpv both fail → a **dedicated player window**:
+   - a normal OS window (title bar, no URL bar, tabs, or browser toolbar) backed by
+     the system webview — WebView2 on Windows, WebKitGTK on Linux;
+   - direct media/HLS is served through a small loopback proxy with a minimal
+     `<video>` page (bundled `hls.js`), so referer/headers/cookies still reach the
+     source.
+6. **Emergency only:** if that window cannot start, the URL is opened in your system
+   browser. If no browser opens either, the URL is printed for manual copying.
+
+No browser or player engine is bundled — the tool uses what your system already has.
+
+## Quick start
+
+```bash
+# Direct media URL
+eiga-player "https://example.com/movie.mp4" \
+  --title "Leo" \
+  --referer "https://example.com/" \
+  --header "User-Agent: Mozilla/5.0"
+
+# Embed page — quote URLs containing '&'
+eiga-player "https://embed.vidsrc.si/embed/tv/95479/1/1?autoplay=1&ds_lang=en"
+
+# YouTube
+eiga-player "https://www.youtube.com/watch?v=xxxx"
+
+# Magnet
+eiga-player "magnet:?xt=urn:btih:..."
+```
+
+Unquoted `&` makes the shell treat the rest as a background command, so the player
+receives a truncated URL. Always quote URLs with query parameters.
+
+From source, in the project directory:
+
+```bash
+uv run main.py "URL"
+# or
+uv run python -m eiga_player "URL"
+```
+
+## JSON input
+
+For scripts or other programs, pass a JSON file or stdin:
+
+```bash
+eiga-player --json - <<'EOF'
+{
+  "url": "https://example.com/embed/123",
+  "title": "Episode 1",
+  "referer": "https://example.com/",
+  "headers": {"User-Agent": "Mozilla/5.0"},
+  "cookies": "session=abc",
+  "kind": "stream",
+  "timeout": 0
+}
+EOF
+```
+
+```bash
+eiga-player --json request.json
+```
+
+CLI flags override JSON fields.
+
+| Field | Meaning |
+| --- | --- |
+| `url` | URL to play (required; HTTP(S) or `magnet:`) |
+| `title` | Window title |
+| `referer` | Source page URL; many hosts require this to allow playback |
+| `headers` | Object of HTTP header strings |
+| `cookies` | Cookie header |
+| `kind` | `media` (media file/playlist), `stream` (embed/watch page), or `magnet` |
+| `timeout` | Seconds before the player window auto-closes; `0` = until you close it |
+| `verbose` | Show local proxy request logs |
+
+Exit codes: `0` played, `1` every option failed, `2` bad input, `130` interrupted.
+
+`--timeout` is handy for automation and testing; normal interactive use should leave
+it at `0` and close the window yourself.
+
+## Flags
+
+```
+usage: eiga-player [-h] [--json PATH] [--title TITLE] [--referer REFERER]
+                   [--header NAME: VALUE] [--cookies COOKIES]
+                   [--kind {media,stream,magnet}] [--timeout SECONDS]
+                   [--verbose] [--version]
+                   [url]
+```
+
+`--header` can be repeated. Run `eiga-player --help` for the full list.
+
+## System requirements and overrides
+
+VLC and mpv are found on `PATH` and in common install locations. You can force specific
+binaries with environment variables:
+
+```bash
+EIGA_VLC=/path/to/vlc      # force a VLC executable
+EIGA_MPV=/path/to/mpv      # force an mpv executable
+EIGA_NO_WEBVIEW=1          # skip the player window, test the emergency browser path
+```
+
+The player window needs WebView2 on Windows (present on most Windows 10/11 installs)
+or WebKitGTK on Linux (`libwebkit2gtk-4.1`, `gir1.2-webkit2-4.1`). VLC cannot receive a
+`Cookie` header from the command line; mpv and the window proxy can.
+
+## Install and build
+
+Python 3.10+ is required to build from source.
+
+```bash
+uv sync
+uv run python -m unittest discover -s tests -v
+uv run python -m eiga_player --help
+```
+
+Build a single-file binary:
+
+```bash
+./build.sh              # Linux/Termux → dist/eiga-player
+./build.sh --install    # also copy to ~/.local/bin
+```
+
+On Windows:
+
+```powershell
+.\build.ps1             # dist\eiga-player.exe
+.\build.ps1 -Install    # also copy to %LOCALAPPDATA%\Programs\eiga-player
+```
+
+CI builds Linux x86_64 and Windows x86_64 binaries from the same spec.
+
+## Security notes
+
+The loopback proxy binds only to `127.0.0.1` on an ephemeral port. Every proxied URL is
+HMAC-signed with a per-run secret, so another local program cannot use the page to make
+the player fetch arbitrary URLs. Header values are checked for CR/LF injection. The
+bundled `hls.js` is a JavaScript file, not a browser.
+
+## Disclaimer
+
+This project does not host media. Use it only with content you are allowed to access,
+and follow the terms of the source sites.
