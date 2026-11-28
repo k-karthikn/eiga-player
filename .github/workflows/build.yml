@@ -109,10 +109,15 @@ jobs:
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            pyi-archive_viewer -l dist/eiga-player | grep -q 'libssl.so'
-            pyi-archive_viewer -l dist/eiga-player | grep -q 'libcrypto.so'
-            pyi-archive_viewer -l dist/eiga-player | grep -q 'gio_modules/libgiognutls.so'
-            pyi-archive_viewer -l dist/eiga-player | grep -q 'libgnutls.so'
+            archive=$(pyi-archive_viewer -l dist/eiga-player)
+            for lib in libssl.so libcrypto.so gio_modules/libgiognutls.so \
+              libgnutls.so libhogweed.so libnettle.so libp11-kit.so \
+              libidn2.so libunistring.so libtasn1.so libgmp.so; do
+              grep -q "$lib" <<<"$archive" || {
+                echo "Missing bundled TLS library: $lib" >&2
+                exit 1
+              }
+            done
           else
             pyi-archive_viewer -l dist/eiga-player.exe | grep -qi 'libssl-3.dll'
             pyi-archive_viewer -l dist/eiga-player.exe | grep -qi 'libcrypto-3.dll'
