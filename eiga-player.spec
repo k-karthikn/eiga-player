@@ -119,7 +119,10 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=not is_windows,  # Windows Python DLL breaks when stripped
-    upx=True,
+    # UPX-compressing python314.dll makes Wine fail with "DLL initialization
+    # failed". Real Windows tolerates it, but the release should also run under
+    # Wine, so leave Windows binaries uncompressed.
+    upx=not is_windows,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=True,
