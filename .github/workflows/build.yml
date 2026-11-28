@@ -1,0 +1,59 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-latest
+            ext: ""
+          - target: windows-x86_64
+            runner: windows-latest
+            ext: ".exe"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Install Linux webview build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev gir1.2-webkit2-4.1 \
+            libgirepository1.0-dev libcairo2-dev libgtk-3-dev
+
+      - name: Install dependencies
+        shell: bash
+        run: python -m pip install --upgrade pip . "pyinstaller>=6.21.0"
+
+      - name: Verify
+        shell: bash
+        run: |
+          python -m unittest discover -s tests -v
+          python -m compileall -q main.py src
+
+      - name: Build binary
+        shell: bash
+        run: python -m PyInstaller --clean --noconfirm eiga-player.spec
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: eiga-player-${{ matrix.target }}
+          path: dist/eiga-player${{ matrix.ext }}
+          if-no-files-found: error
