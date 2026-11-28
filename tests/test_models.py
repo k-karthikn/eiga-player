@@ -1,0 +1,70 @@
+import io
+import json
+import unittest
+from unittest.mock import patch
+
+from eiga_player.models import PlayRequest
+
+
+class PlayRequestTests(unittest.TestCase):
+    def test_from_json_text(self):
+        request = PlayRequest.from_json_text(json.dumps({
+            "url": "https://example.com/video.mp4",
+            "title": "Leo",
+            "referer": "https://example.com/",
+            "headers": {"User-Agent": "test"},
+            "cookies": "a=b",
+            "kind": "media",
+        }))
+        self.assertEqual(request.title, "Leo")
+        self.assertEqual(request.header_dict["Referer"], "https://example.com/")
+        self.assertEqual(request.header_dict["Cookie"], "a=b")
+
+    def test_from_json_stdin(self):
+        payload = json.dumps({"url": "https://example.com/video.mp4"})
+        with patch("sys.stdin", io.StringIO(payload)):
+            request = PlayRequest.from_json_file("-")
+        self.assertEqual(request.url, "https://example.com/video.mp4")
+
+    def test_rejects_unsupported_scheme(self):
+        with self.assertRaises(ValueError):
+            PlayRequest("ftp://example.com/video.mp4")
+
+    def test_magnet_forces_kind(self):
+        request = PlayRequest("magnet:?xt=urn:btih:abc")
+        self.assertTrue(request.is_magnet)
+        self.assertEqual(request.kind, "magnet")
+
+    def test_youtube_hosts(self):
+        for url in ("https://www.youtube.com/watch?v=x", "https://youtu.be/x",
+                    "https://m.youtube.com/watch?v=x"):
+            self.assertTrue(PlayRequest(url).is_youtube, url)
+        self.assertFalse(PlayRequest("https://example.com/youtube.mp4").is_youtube)
+
+    def test_embed_and_stream_urls_are_pages(self):
+        for url in ("https://embed.vidsrc.si/embed/tv/95479/1/1?autoplay=1",
+                    "https://example.com/watch/123",
+                    "https://example.com/watch#watch",
+                    "https://example.com/movie.html"):
+            self.assertTrue(PlayRequest(url).is_page, url)
+        self.assertTrue(PlayRequest("https://example.com/x.mp4", kind="stream").is_page)
+
+    def test_direct_media_is_not_page(self):
+        for url in ("https://example.com/video.mp4",
+                    "https://example.com/path/master.m3u8",
+                    "https://example.com/video/stream.ts"):
+            self.assertFalse(PlayRequest(url).is_page, url)
+
+    def test_header_control_characters_are_dropped(self):
+        request = PlayRequest("https://example.com/x", headers={
+            "User-Agent": "ok", "X-Bad": "line\r\nbreak",
+        })
+        self.assertEqual(request.headers, {"User-Agent": "ok"})
+
+    def test_invalid_timeout(self):
+        with self.assertRaises(ValueError):
+            PlayRequest("https://example.com/x", timeout=-1)
+
+
+if __name__ == "__main__":
+    unittest.main()
