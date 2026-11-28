@@ -152,6 +152,19 @@ On Windows:
 
 CI builds Linux x86_64 and Windows x86_64 binaries from the same spec.
 
+## Releases and version bumps
+
+Push a semantic tag to release a version — no manual file edits needed:
+
+```bash
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+The workflow injects `0.1.1` into the binary (`--version` reports it) and publishes
+`eiga-player-0.1.1-linux-x86_64` and `eiga-player-0.1.1-windows-x86_64.exe` as assets
+on that GitHub release. Normal branch builds use the version in `pyproject.toml`.
+
 ## Security notes
 
 The loopback proxy binds only to `127.0.0.1` on an ephemeral port. Every proxied URL is
