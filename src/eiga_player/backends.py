@@ -1,0 +1,207 @@
+"""Executable discovery, VLC/mpv invocation and OS handoff."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import webbrowser
+from dataclasses import dataclass
+from pathlib import Path
+
+from eiga_player.models import YTDLP_FLAG, PlayRequest
+
+
+FAILURE_PATTERNS = (
+    "403", "404", "access error", "failed to open", "cannot open",
+    "connection failed", "no suitable decoder", "unknown option",
+    "unable to open", "not supported", "error while decoding",
+)
+
+RELATIVE_PATHS = {
+    "vlc": (("VideoLAN", "VLC", "vlc.exe"), ("VLC", "vlc.exe"),
+            ("vlc.exe",), ("vlc",), ("bin", "vlc")),
+    "mpv": (("mpv", "mpv.exe"), ("mpv.exe",), ("mpv",), ("bin", "mpv")),
+    "yt-dlp": (("yt-dlp.exe",), ("yt-dlp",), ("bin", "yt-dlp")),
+}
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    success: bool
+    returncode: int | None = None
+    output: str = ""
+    elapsed: float = 0.0
+    reason: str = ""
+
+
+def _is_executable(path: Path) -> bool:
+    return path.is_file() and os.access(str(path), os.X_OK)
+
+
+def _search_roots() -> list[Path]:
+    roots: list[Path] = []
+    if os.name == "nt":
+        for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "APPDATA"):
+            value = os.environ.get(name)
+            if value:
+                roots.append(Path(value))
+    else:
+        for value in ("/usr/bin", "/usr/local/bin", "/bin", "/opt/homebrew/bin",
+                      "/snap/bin", "/flatpak/exports/bin", "~/.local/bin"):
+            roots.append(Path(value).expanduser())
+        prefix = os.environ.get("PREFIX")
+        if prefix:
+            roots.append(Path(prefix) / "bin")
+    roots.append(Path.home())
+    return list(dict.fromkeys(roots))
+
+
+def find_executable(name: str, override_env: str,
+                    extra_paths: tuple[str, ...] = ()) -> str | None:
+    """Find a player on PATH, via an override, or in common install locations."""
+    override = os.environ.get(override_env, "").strip()
+    if override:
+        path = Path(override).expanduser()
+        if _is_executable(path):
+            return str(path)
+        found = shutil.which(override)
+        if found:
+            return found
+    found = shutil.which(name)
+    if found:
+        return found
+    for raw in (*extra_paths, *(str(root) for root in _search_roots())):
+        base = Path(raw).expanduser()
+        for parts in RELATIVE_PATHS.get(name, ((name,),)):
+            candidate = base.joinpath(*parts)
+            if _is_executable(candidate):
+                return str(candidate)
+    return None
+
+
+def vlc_command(executable: str, request: PlayRequest) -> list[str]:
+    command = [executable, "--play-and-exit", "--no-one-instance",
+               "--no-loop", "--no-repeat", "--no-video-title-show"]
+    user_agent = request.headers.get("User-Agent", "eiga-player/0.1")
+    command.append(f"--http-user-agent={user_agent}")
+    if request.referer:
+        command.append(f"--http-referrer={request.referer}")
+    command.append(request.url)
+    return command
+
+
+def mpv_command(executable: str, request: PlayRequest) -> list[str]:
+    command = [executable, "--force-window=yes", "--keep-open=no"]
+    user_agent = request.headers.get("User-Agent", "eiga-player/0.1")
+    command.append(f"--user-agent={user_agent}")
+    referer = request.referer or request.headers.get("Referer", "")
+    if referer:
+        command.append(f"--referrer={referer}")
+    fields = [f"{key}: {value}" for key, value in request.headers.items()
+              if key.lower() not in {"user-agent", "referer"}]
+    if fields:
+        command.append("--http-header-fields=" + ",".join(fields))
+    if request.is_youtube:
+        command.append("--ytdl=yes")
+    command.append(request.url)
+    return command
+
+
+def _ytdlp_shim() -> tuple[tempfile.TemporaryDirectory[str], dict[str, str]]:
+    """Expose the bundled yt_dlp Python package as an executable for mpv."""
+    import yt_dlp  # noqa: F401  (import failure is the useful error here)
+
+    directory = tempfile.TemporaryDirectory(prefix="eiga-player-ytdl-")
+    # In a one-file build sys.executable is eiga-player itself, so the shim calls
+    # its internal yt-dlp entry point instead of `python -m yt_dlp`.
+    command = f'"{sys.executable}"{" " + YTDLP_FLAG if getattr(sys, "frozen", False) else " -m yt_dlp"}'
+    if os.name == "nt":
+        script = Path(directory.name) / "yt-dlp.cmd"
+        script.write_text(f"@echo off\r\n{command} %*\r\n", encoding="utf-8")
+    else:
+        script = Path(directory.name) / "yt-dlp"
+        script.write_text(f'#!/bin/sh\nexec {command} "$@"\n', encoding="utf-8")
+        script.chmod(0o755)
+    environment = dict(os.environ)
+    environment["PATH"] = directory.name + os.pathsep + environment.get("PATH", "")
+    return directory, environment
+
+
+def _failed(returncode: int, output: str, elapsed: float,
+            min_seconds: float = 2.0) -> bool:
+    lowered = output.lower()
+    if returncode != 0:
+        return True
+    if elapsed < min_seconds and any(pattern in lowered for pattern in FAILURE_PATTERNS):
+        return True
+    return elapsed < 0.5 and "error" in lowered
+
+
+def _run(command: list[str], *, environment: dict[str, str] | None = None,
+         min_seconds: float = 2.0) -> RunOutcome:
+    started = time.monotonic()
+    try:
+        completed = subprocess.run(command, capture_output=True, text=True,
+                                   errors="replace", env=environment, check=False)
+    except OSError as exc:
+        return RunOutcome(success=False, reason=str(exc))
+    elapsed = time.monotonic() - started
+    output = "\n".join(part for part in (completed.stdout, completed.stderr) if part)
+    failed = _failed(completed.returncode, output, elapsed, min_seconds)
+    return RunOutcome(success=not failed, returncode=completed.returncode,
+                      output=output.strip(), elapsed=elapsed,
+                      reason="" if not failed else (output.strip().splitlines() or ["playback failed"])[0])
+
+
+def run_vlc(request: PlayRequest) -> RunOutcome:
+    executable = find_executable("vlc", "EIGA_VLC")
+    if executable is None:
+        return RunOutcome(success=False, reason="vlc is not installed")
+    outcome = _run(vlc_command(executable, request))
+    if outcome.success:
+        print("[eiga-player] VLC finished playback.")
+    else:
+        print(f"[eiga-player] VLC failed: {outcome.reason}", file=sys.stderr)
+    return outcome
+
+
+def run_mpv(request: PlayRequest) -> RunOutcome:
+    executable = find_executable("mpv", "EIGA_MPV")
+    if executable is None:
+        return RunOutcome(success=False, reason="mpv is not installed")
+    shim: tempfile.TemporaryDirectory[str] | None = None
+    environment: dict[str, str] | None = None
+    if request.is_youtube:
+        try:
+            shim, environment = _ytdlp_shim()
+        except (ImportError, OSError) as exc:
+            print(f"[eiga-player] yt-dlp unavailable for YouTube: {exc}", file=sys.stderr)
+    try:
+        outcome = _run(mpv_command(executable, request), environment=environment)
+    finally:
+        if shim is not None:
+            shim.cleanup()
+    if outcome.success:
+        print("[eiga-player] mpv finished playback.")
+    else:
+        print(f"[eiga-player] mpv failed: {outcome.reason}", file=sys.stderr)
+    return outcome
+
+
+def open_torrent(url: str) -> bool:
+    """Magnets are handed to the OS torrent handler, never to VLC/mpv."""
+    try:
+        opened = webbrowser.open(url)
+    except (OSError, webbrowser.Error):
+        opened = False
+    if opened:
+        print("[eiga-player] Opened the magnet in your default torrent app.")
+        return True
+    print("[eiga-player] No torrent handler opened. Copy this magnet link:",
+          file=sys.stderr)
+    print(url)
+    return False
