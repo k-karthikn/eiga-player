@@ -101,7 +101,20 @@ jobs:
 
       - name: Check binary version
         shell: bash
-        run: dist/eiga-player${{ matrix.ext }} --version
+        run: |
+          dist/eiga-player${{ matrix.ext }} --version
+          dist/eiga-player${{ matrix.ext }} --_yt-dlp --version
+
+      - name: Check bundled TLS libraries
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            pyi-archive_viewer -l dist/eiga-player | grep -q 'libssl.so'
+            pyi-archive_viewer -l dist/eiga-player | grep -q 'libcrypto.so'
+          else
+            pyi-archive_viewer -l dist/eiga-player.exe | grep -qi 'libssl-3.dll'
+            pyi-archive_viewer -l dist/eiga-player.exe | grep -qi 'libcrypto-3.dll'
+          fi
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v7
