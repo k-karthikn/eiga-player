@@ -1,0 +1,107 @@
+"""Command-line and JSON input parsing for eiga-player."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from dataclasses import replace
+
+from eiga_player import __version__
+from eiga_player.models import YTDLP_FLAG, PlayRequest
+from eiga_player.router import route
+
+
+def _run_bundled_ytdlp(arguments: list[str]) -> int:
+    """Internal entry point used by the one-file binary's yt-dlp shim."""
+    from yt_dlp import main
+    return int(main(arguments))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="eiga-player",
+        description="Play any URL with VLC/mpv, or a dedicated player window when they fail.",
+    )
+    parser.add_argument("url", nargs="?", help="URL to play")
+    parser.add_argument("--json", metavar="PATH",
+                        help="Read the request from a JSON file, or '-' for stdin")
+    parser.add_argument("--title", help="Display title")
+    parser.add_argument("--referer", help="Source page URL")
+    parser.add_argument("--header", action="append", default=[], metavar="NAME: VALUE",
+                        help="Extra HTTP header (repeatable)")
+    parser.add_argument("--cookies", help="Cookie header for the media request")
+    parser.add_argument("--kind", choices=("media", "stream", "magnet"),
+                        help="URL kind: media file, stream page or magnet link")
+    parser.add_argument("--timeout", type=int, metavar="SECONDS",
+                        help="Auto-close the player window after N seconds; 0 = wait for close")
+    parser.add_argument("--verbose", action="store_true",
+                        help="Show proxy request logs")
+    parser.add_argument("--version", action="version", version=f"eiga-player {__version__}")
+    return parser
+
+
+def _headers(items: list[str]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for item in items:
+        if ":" not in item:
+            raise ValueError(f"Invalid --header {item!r}; use 'Name: value'.")
+        key, value = item.split(":", 1)
+        key, value = key.strip(), value.strip()
+        if not key:
+            raise ValueError("A header needs a non-empty name.")
+        result[key] = value
+    return result
+
+
+def build_request(argv: list[str] | None = None) -> PlayRequest:
+    args = build_parser().parse_args(argv)
+    extra = _headers(args.header)
+
+    if args.json is not None:
+        base = PlayRequest.from_json_file(args.json)
+        overrides: dict[str, object] = {}
+        if args.title is not None:
+            overrides["title"] = args.title
+        if args.referer is not None:
+            overrides["referer"] = args.referer
+        if extra:
+            overrides["headers"] = {**base.headers, **extra}
+        if args.cookies is not None:
+            overrides["cookies"] = args.cookies
+        if args.kind is not None:
+            overrides["kind"] = args.kind
+        if args.timeout is not None:
+            overrides["timeout"] = args.timeout
+        if args.verbose:
+            overrides["verbose"] = True
+        return replace(base, **overrides)
+
+    if not args.url:
+        raise ValueError("Pass a final URL or --json input. See --help.")
+    return PlayRequest(
+        url=args.url,
+        title=args.title or "Movie",
+        referer=args.referer or "",
+        headers=extra,
+        cookies=args.cookies or "",
+        kind=args.kind or "media",
+        timeout=0 if args.timeout is None else args.timeout,
+        verbose=args.verbose,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments and arguments[0] == YTDLP_FLAG:
+        return _run_bundled_ytdlp(arguments[1:])
+    try:
+        request = build_request(arguments)
+    except ValueError as exc:
+        print(f"eiga-player: {exc}", file=sys.stderr)
+        return 2
+    try:
+        played = route(request)
+    except KeyboardInterrupt:
+        print("\n[eiga-player] Interrupted.", file=sys.stderr)
+        return 130
+    return 0 if played else 1

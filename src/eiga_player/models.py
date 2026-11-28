@@ -1,0 +1,165 @@
+"""Validated input model: one URL plus the metadata needed to play it."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+# Internal argv marker: the one-file binary doubles as a yt-dlp launcher.
+YTDLP_FLAG = "--_yt-dlp"
+
+YOUTUBE_HOSTS = frozenset({
+    "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
+    "youtube-nocookie.com", "www.youtube-nocookie.com", "youtu.be",
+})
+
+MEDIA_SUFFIXES = frozenset({
+    ".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".m3u8", ".mpd",
+    ".ts", ".flv", ".wmv", ".mpeg", ".mpg", ".ogg", ".ogv",
+})
+
+# Paths that are web pages (embed/watch pages), not direct media files.
+PAGE_PATH_RE = re.compile(
+    r"(?:^|/)(?:embed|watch|e)(?:/|$)|\.(?:html?|php|aspx?|jsp)$",
+    re.IGNORECASE,
+)
+
+
+def _clean_headers(value: object) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise ValueError("headers must be an object of string keys and values")
+    clean: dict[str, str] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not isinstance(item, str):
+            raise ValueError("header names and values must be strings")
+        if "\r" in key + item or "\n" in key + item:
+            continue
+        clean[key] = item
+    return clean
+
+
+@dataclass(frozen=True)
+class PlayRequest:
+    """One final URL plus the metadata needed to play it."""
+
+    url: str
+    title: str = "Movie"
+    referer: str = ""
+    headers: dict[str, str] = field(default_factory=dict)
+    cookies: str = ""
+    kind: str = "media"
+    timeout: int = 0
+    verbose: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("title", "referer", "cookies"):
+            value = getattr(self, name)
+            if value is None:
+                object.__setattr__(self, name, "")
+            elif not isinstance(value, str):
+                raise ValueError(f"{name} must be a string.")
+        if not isinstance(self.url, str) or not self.url.strip():
+            raise ValueError("A final URL is required.")
+        if any(ord(char) < 32 for char in self.url):
+            raise ValueError("The URL contains control characters.")
+        scheme = urlsplit(self.url).scheme.lower()
+        if scheme not in {"http", "https", "magnet"}:
+            raise ValueError(f"Unsupported URL scheme: {scheme or '(none)'}")
+        if self.kind not in {"media", "stream", "magnet"}:
+            raise ValueError("kind must be media, stream or magnet.")
+        if not isinstance(self.timeout, int) or isinstance(self.timeout, bool) or self.timeout < 0:
+            raise ValueError("timeout must be a non-negative integer.")
+        object.__setattr__(self, "url", self.url.strip())
+        object.__setattr__(self, "headers", _clean_headers(self.headers))
+        if self.is_magnet:
+            object.__setattr__(self, "kind", "magnet")
+
+    @property
+    def is_magnet(self) -> bool:
+        return urlsplit(self.url).scheme.lower() == "magnet"
+
+    @property
+    def is_youtube(self) -> bool:
+        parts = urlsplit(self.url)
+        host = (parts.hostname or "").lower()
+        return (parts.scheme.lower() in {"http", "https"}
+                and (host in YOUTUBE_HOSTS or host.endswith(".youtube.com")))
+
+    @property
+    def fragment(self) -> str:
+        return urlsplit(self.url).fragment
+
+    @property
+    def is_hls(self) -> bool:
+        return urlsplit(self.url).path.lower().endswith(".m3u8")
+
+    @property
+    def is_page(self) -> bool:
+        """Whether the URL is an embed/watch page instead of a media file."""
+        if self.kind == "stream" or self.fragment == "watch":
+            return True
+        parts = urlsplit(self.url)
+        host = (parts.hostname or "").lower()
+        if host.startswith("embed.") or host == "player":
+            return True
+        return bool(PAGE_PATH_RE.search(parts.path))
+
+    @property
+    def header_lines(self) -> list[str]:
+        lines = [f"{key}: {value}" for key, value in self.headers.items()]
+        if self.referer and not any(key.lower() == "referer" for key in self.headers):
+            lines.append(f"Referer: {self.referer}")
+        if self.cookies and not any(key.lower() == "cookie" for key in self.headers):
+            lines.append(f"Cookie: {self.cookies}")
+        return lines
+
+    @property
+    def header_dict(self) -> dict[str, str]:
+        result = dict(self.headers)
+        if self.referer:
+            result.setdefault("Referer", self.referer)
+        if self.cookies:
+            result.setdefault("Cookie", self.cookies)
+        return result
+
+    @classmethod
+    def from_json(cls, data: object) -> "PlayRequest":
+        if not isinstance(data, dict):
+            raise ValueError("JSON input must be an object.")
+        try:
+            url = data["url"]
+        except KeyError as exc:
+            raise ValueError("JSON input requires a 'url' field.") from exc
+        return cls(
+            url=url,
+            title=data.get("title", "Movie"),
+            referer=data.get("referer", ""),
+            headers=data.get("headers", {}),
+            cookies=data.get("cookies", ""),
+            kind=data.get("kind", "media"),
+            timeout=data.get("timeout", 0),
+            verbose=bool(data.get("verbose", False)),
+        )
+
+    @classmethod
+    def from_json_text(cls, text: str) -> "PlayRequest":
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            raise ValueError(f"Invalid JSON input: {exc}") from exc
+        return cls.from_json(data)
+
+    @classmethod
+    def from_json_file(cls, path: str) -> "PlayRequest":
+        if path == "-":
+            import sys
+            return cls.from_json_text(sys.stdin.read())
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(f"Could not read JSON input: {exc}") from exc
+        return cls.from_json_text(text)
