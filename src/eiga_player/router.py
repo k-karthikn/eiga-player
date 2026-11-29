@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from . import backends, browser, preflight, webview_player
+from . import backends, browser, preflight, torrent, webview_player
 from .models import PlayRequest
 
 
@@ -12,27 +12,29 @@ def _status(message: str) -> None:
     print(f"[eiga-player] {message}")
 
 
-def _route_one(request: PlayRequest, *, browser_fallback: bool = True) -> bool:
+def _route_one(request: PlayRequest, *, browser_fallback: bool = True,
+               skip_preflight: bool = False) -> bool:
     """Run the decision chain for one URL."""
     # Embed/watch pages must load as pages in the player window, never as the
     # source of the <video> element in the loopback player page.
     is_page = request.is_page
-    if not is_page:
+    if not is_page and not skip_preflight:
         result = preflight.probe(request)
         if result.ok and result.html:
             is_page = True
             _status("Source returned a page; checking for a player window.")
-        else:
-            if not result.ok:
-                _status(f"Preflight could not reach the media ({result.reason}); "
-                        "trying players anyway.")
-            vlc = backends.run_vlc(request)
-            if vlc.success:
-                return True
-            _status("VLC could not play it; trying mpv.")
-            mpv = backends.run_mpv(request)
-            if mpv.success:
-                return True
+        elif not result.ok:
+            _status(f"Preflight could not reach the media ({result.reason}); "
+                    "trying players anyway.")
+
+    if not is_page:
+        vlc = backends.run_vlc(request)
+        if vlc.success:
+            return True
+        _status("VLC could not play it; trying mpv.")
+        mpv = backends.run_mpv(request)
+        if mpv.success:
+            return True
 
     player_request = replace(request, kind="stream") if is_page else request
     native_window = webview_player.webview_available()
@@ -55,15 +57,27 @@ def _route_one(request: PlayRequest, *, browser_fallback: bool = True) -> bool:
     return browser.BrowserPlayer(request).serve()
 
 
+def _route_torrent(request: PlayRequest) -> bool:
+    """Stream a magnet/.torrent locally, then use the normal player chain."""
+    try:
+        with torrent.open_stream(request) as stream:
+            local = replace(request, url=stream.url, kind="media", referer="",
+                            headers={}, cookies="", fallbacks=())
+            return _route_one(local, skip_preflight=True)
+    except (torrent.TorrentError, OSError) as exc:
+        _status(f"Torrent playback failed: {exc}; using the OS torrent handler.")
+        return backends.open_torrent(request.url)
+
+
 def route(request: PlayRequest) -> bool:
     """Try the primary URL, then any fallbacks, in order.
 
-    Magnet and YouTube requests keep their single-URL behavior. For everything
-    else, only a detectable failure advances to the next candidate; a normal
-    player-window close counts as success.
+    Torrent, magnet and YouTube requests keep their single-URL behavior. For
+    everything else, only a detectable failure advances to the next candidate;
+    a normal player-window close counts as success.
     """
-    if request.is_magnet:
-        return backends.open_torrent(request.url)
+    if request.is_magnet or request.is_torrent:
+        return _route_torrent(request)
 
     if request.is_youtube:
         _status("YouTube link: using mpv directly.")

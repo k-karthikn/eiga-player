@@ -21,11 +21,65 @@ def native_window(available=True):
                         return_value=available)
 
 
+def torrent_stream():
+    class Stream:
+        def __init__(self):
+            self.url = "http://127.0.0.1:1/token/movie.mp4"
+            self.stopped = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            self.stopped = True
+
+    return Stream()
+
+
 class RouterTests(unittest.TestCase):
-    def test_magnet_uses_torrent_handler(self):
-        with patch.object(router.backends, "open_torrent", return_value=True) as torrent:
+    def test_magnet_streams_locally_before_os_handler(self):
+        request = PlayRequest("magnet:?xt=x")
+        stream = torrent_stream()
+        with patch.object(router.torrent, "open_stream", return_value=stream) as open_stream, \
+             patch.object(router.backends, "open_torrent") as handler, \
+             patch.object(router.preflight, "probe") as probe, \
+             patch.object(router.backends, "run_vlc", return_value=outcome(True)) as vlc:
+            self.assertTrue(router.route(request))
+        open_stream.assert_called_once_with(request)
+        handler.assert_not_called()
+        probe.assert_not_called()
+        played = vlc.call_args[0][0]
+        self.assertEqual(played.url, stream.url)
+        self.assertEqual(played.kind, "media")
+        self.assertEqual(played.headers, {})
+        self.assertTrue(stream.stopped)
+
+    def test_torrent_url_uses_local_stream(self):
+        request = PlayRequest("https://example.com/movie.torrent")
+        stream = torrent_stream()
+        with patch.object(router.torrent, "open_stream", return_value=stream) as open_stream, \
+             patch.object(router.backends, "run_vlc", return_value=outcome(True)):
+            self.assertTrue(router.route(request))
+        open_stream.assert_called_once_with(request)
+
+    def test_torrent_failure_falls_back_to_os_handler(self):
+        request = PlayRequest("magnet:?xt=x")
+        with patch.object(router.torrent, "open_stream",
+                          side_effect=router.torrent.TorrentError("no peers")), \
+             patch.object(router.backends, "open_torrent", return_value=True) as handler:
+            self.assertTrue(router.route(request))
+        handler.assert_called_once_with("magnet:?xt=x")
+
+    def test_torrent_stream_vlc_failure_uses_mpv(self):
+        stream = torrent_stream()
+        with patch.object(router.torrent, "open_stream", return_value=stream), \
+             patch.object(router.preflight, "probe") as probe, \
+             patch.object(router.backends, "run_vlc", return_value=outcome(False)), \
+             patch.object(router.backends, "run_mpv", return_value=outcome(True)) as mpv:
             self.assertTrue(router.route(PlayRequest("magnet:?xt=x")))
-        torrent.assert_called_once()
+        probe.assert_not_called()
+        self.assertEqual(mpv.call_args[0][0].url, stream.url)
+        self.assertTrue(stream.stopped)
 
     def test_youtube_uses_mpv_only(self):
         request = PlayRequest("https://www.youtube.com/watch?v=x")
