@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks.gi import get_gi_typelibs
 
 root = Path(SPECPATH)
 is_windows = sys.platform.startswith('win')
@@ -32,12 +33,39 @@ hiddenimports = webview_hidden + [f'webview.platforms.{p}' for p in sorted(platf
 if not is_windows:
     hiddenimports.append('gi')
 
+# PyInstaller has gi hooks for Gtk/Gdk but not for WebKit2 or Soup. Collect only
+# their typelib data and dynamic imports; the OS shared libraries stay external.
+gi_typelib_datas = []
+if not is_windows:
+    for namespace, version in (('WebKit2', '4.1'), ('Soup', '3.0'),
+                               ('WebKit2', '4.0'), ('Soup', '2.4')):
+        try:
+            _, datas, hidden = get_gi_typelibs(namespace, version)
+        except Exception:
+            continue
+        for item in datas:
+            if item not in gi_typelib_datas:
+                gi_typelib_datas.append(item)
+        for name in hidden:
+            if name not in hiddenimports:
+                hiddenimports.append(name)
+
+# The PyInstaller entry now lives inside the importable package.
+package_modules = [
+    'eiga_player', 'eiga_player.cli', 'eiga_player.main', 'eiga_player.models',
+    'eiga_player.router', 'eiga_player.preflight', 'eiga_player.backends',
+    'eiga_player.browser', 'eiga_player.webview_player',
+]
+for module in package_modules:
+    if module not in hiddenimports:
+        hiddenimports.append(module)
+
 a = Analysis(
-    ['main.py'],
+    [str(root / 'src' / 'eiga_player' / 'main.py')],
     pathex=[str(root / 'src')],
     binaries=webview_binaries,
     datas=[(str(root / 'src' / 'eiga_player' / 'assets' / 'hls.min.js'),
-            'eiga_player/assets')] + webview_datas,
+            'eiga_player/assets')] + webview_datas + gi_typelib_datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},

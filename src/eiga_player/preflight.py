@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from eiga_player.models import MEDIA_SUFFIXES, PlayRequest
+from .models import MEDIA_SUFFIXES, PlayRequest
 
 
 @dataclass(frozen=True)

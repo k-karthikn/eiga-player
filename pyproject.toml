@@ -21,13 +21,14 @@ eiga-player = "eiga_player.cli:main"
 [tool.setuptools]
 package-dir = { "" = "src" }
 py-modules = []
+include-package-data = true
 
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["eiga_player*"]
 
 [tool.setuptools.package-data]
-eiga_player = ["assets/*.js"]
+eiga_player = ["assets/*.js", "assets/hls.min.js"]
 
 [dependency-groups]
 dev = [

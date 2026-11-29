@@ -3,13 +3,47 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import os
 import sys
 import threading
 from http.server import ThreadingHTTPServer
 
-from eiga_player.browser import BrowserPlayer
-from eiga_player.models import PlayRequest
+from .browser import BrowserPlayer
+from .models import PlayRequest
+
+
+def _native_backend_available() -> bool:
+    """Whether this machine has a usable native pywebview backend.
+
+    Importing ``webview`` alone is not enough: on Linux it succeeds even when
+    PyGObject or the WebKitGTK typelibs are absent, then pywebview prints GTK/Qt
+    import tracebacks before failing. Check the same typelibs pywebview uses
+    (``Gtk``, ``Gdk``, ``WebKit2`` and ``Soup``) so the router can go straight to
+    the browser fallback when a native window cannot be created.
+    """
+    try:
+        if importlib.util.find_spec("webview") is None:
+            return False
+        if not sys.platform.startswith("linux"):
+            return True  # Windows WebView2 / macOS Cocoa is handled by pywebview
+        if importlib.util.find_spec("gi") is None:
+            return False
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        try:
+            gi.require_version("WebKit2", "4.1")
+            gi.require_version("Soup", "3.0")
+        except ValueError:
+            try:
+                gi.require_version("WebKit2", "4.0")
+                gi.require_version("Soup", "2.4")
+            except ValueError:
+                return False
+        return True
+    except Exception:
+        return False
 
 
 def webview_available() -> bool:

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from eiga_player import backends, browser, preflight, webview_player
-from eiga_player.models import PlayRequest
+from . import backends, browser, preflight, webview_player
+from .models import PlayRequest
 
 
 def _status(message: str) -> None:

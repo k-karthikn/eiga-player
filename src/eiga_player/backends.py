@@ -12,7 +12,7 @@ import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 
-from eiga_player.models import YTDLP_FLAG, PlayRequest
+from .models import YTDLP_FLAG, PlayRequest
 
 
 FAILURE_PATTERNS = (

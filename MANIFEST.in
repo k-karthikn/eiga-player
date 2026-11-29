@@ -1,0 +1,4 @@
+include pyproject.toml
+include README.md
+recursive-include src/eiga_player/assets *.js
+recursive-include tests *.py

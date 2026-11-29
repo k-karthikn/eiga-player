@@ -4,7 +4,9 @@ Standalone Windows/Linux URL player. One URL in → VLC, mpv, or a native webvie
 player window. No scraping, no bundled browser/player engine, no companion app.
 
 ## Layout
-- `main.py` (PyInstaller entry), `src/eiga_player/`: implementation
+- `src/eiga_player/main.py` (PyInstaller entry), `src/eiga_player/`: implementation
+- `__init__.py` library API (`PlayRequest`, `play`/`route`, `__version__`); CLI parsing
+  and exit codes stay in `cli.py`/`main.py`; `route()` only returns a bool
 - `models.py` validation · `cli.py` flags/JSON · `router.py` decision chain
 - `backends.py` VLC/mpv + yt-dlp shim · `preflight.py` HTTP probe
 - `webview_player.py` OS window · `browser.py` signed loopback proxy · `assets/hls.min.js`
@@ -20,7 +22,8 @@ directly in that window; direct media/HLS uses the loopback `<video>` proxy. Mag
 ```bash
 uv sync
 .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/python -m compileall -q main.py src
+.venv/bin/python -m compileall -q src
+uv run --with build python -m build   # wheel + sdist in dist/
 uv run pyinstaller --clean --noconfirm eiga-player.spec
 ```
 Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
@@ -36,11 +39,19 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
   (`hogweed`, `nettle`, `p11-kit`, `idn2`, `unistring`, `tasn1`, `gmp`).
   Removing either TLS stack breaks HTTPS with "TLS support is not available";
   the WebKit failure appears in the window, not the CLI. Also keep Python,
-  stdlib extensions, site-packages, `gi`, typelibs and `hls.min.js`.
+  stdlib extensions, site-packages, `gi`, typelibs (including the explicitly
+  collected `WebKit2` and `Soup` typelibs) and `hls.min.js`.
 - Do not UPX-compress Windows builds: Wine fails to initialize the compressed
   `python314.dll` before the app starts. Linux binaries may stay UPX-compressed.
 - Version is in `pyproject.toml` and `src/eiga_player/__init__.py`;
   `scripts/set_version.py` updates both. Every push to `main` auto-bumps the patch
   from the latest release and publishes assets; a pushed `vX.Y.Z` tag forces an
-  exact version.
-- Update README and tests with behavior changes. Do not modify `eiga-cli`.
+  exact version. The same version builds a wheel/sdist and publishes to PyPI via
+  OIDC trusted publishing (no stored token). `MANIFEST.in` keeps `hls.min.js` in
+  the sdist; `package-data` keeps it in the wheel.
+- `webview_available()` must verify the Linux backend before importing/creating
+  a pywebview window: `Gtk`/`Gdk` 3.0, then `WebKit2` 4.1 + `Soup` 3.0 with a
+  `WebKit2` 4.0 + `Soup` 2.4 fallback. Checking `WebKit` or just `webview` gives
+  false results and pywebview prints GTK/Qt tracebacks before falling back.
+- Update README and tests with behavior changes. When vendored into `eiga-cli`,
+  sync the changed module there too.

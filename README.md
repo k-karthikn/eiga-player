@@ -54,10 +54,30 @@ receives a truncated URL. Always quote URLs with query parameters.
 From source, in the project directory:
 
 ```bash
-uv run main.py "URL"
-# or
 uv run python -m eiga_player "URL"
+# or, after `uv sync`, the installed command
+uv run eiga-player "URL"
 ```
+
+## Use as a Python library
+
+The same package is importable without argparse and without terminating your process:
+
+```python
+from eiga_player import PlayRequest, play
+
+request = PlayRequest(
+    "https://example.com/movie.mp4",
+    title="Leo",
+    referer="https://example.com/",
+    headers={"User-Agent": "Mozilla/5.0"},
+)
+played = play(request)  # True on success, False if every backend failed
+```
+
+`route` is also exported as an alias of `play`. Argument parsing, exit codes and
+the bundled yt-dlp shim stay in the CLI layer; the library entry point only returns
+a bool.
 
 ## JSON input
 
@@ -152,7 +172,9 @@ On Windows:
 
 CI builds Linux x86_64 and Windows x86_64 binaries from the same spec. The binary
 includes Python, yt-dlp, httpx, pywebview and hls.js; it does **not** bundle VLC,
-mpv, WebView2/WebKitGTK or a browser.
+mpv, WebView2/WebKitGTK or a browser. The same source also builds a wheel and sdist
+with `python -m build`; installing the package provides both `import eiga_player`
+and the `eiga-player` command.
 
 ## Releases and version bumps
 

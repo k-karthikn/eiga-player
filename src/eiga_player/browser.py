@@ -18,11 +18,12 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
 import httpx
 
-from eiga_player.models import PlayRequest
+from .models import PlayRequest
 
 
 def open_page(request: PlayRequest) -> bool:
@@ -40,10 +41,22 @@ def open_page(request: PlayRequest) -> bool:
 
 
 def hls_script() -> str:
-    """Return the vendored hls.js asset (a script, not a bundled browser)."""
+    """Return the vendored hls.js asset (a script, not a bundled browser).
+
+    ``importlib.resources`` covers normal wheels/editable installs; frozen
+    one-file builds can read the same file from PyInstaller's extraction dir.
+    """
     try:
-        return files("eiga_player").joinpath("assets/hls.min.js").read_text(encoding="utf-8")
-    except (OSError, ValueError):
+        return (files(__package__ or "eiga_player")
+                .joinpath("assets/hls.min.js").read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        bundle = getattr(sys, "_MEIPASS", None)
+        if bundle:
+            try:
+                return (Path(bundle) / "eiga_player" / "assets" / "hls.min.js").read_text(
+                    encoding="utf-8")
+            except OSError:
+                pass
         return ""
 
 

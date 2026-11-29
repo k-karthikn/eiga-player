@@ -6,9 +6,9 @@ import argparse
 import sys
 from dataclasses import replace
 
-from eiga_player import __version__
-from eiga_player.models import YTDLP_FLAG, PlayRequest
-from eiga_player.router import route
+from . import __version__
+from .models import YTDLP_FLAG, PlayRequest
+from .router import route
 
 
 def _run_bundled_ytdlp(arguments: list[str]) -> int:
