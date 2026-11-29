@@ -51,6 +51,11 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(backends._failed(0, "error", 0.1))
         self.assertFalse(backends._failed(0, "", 10.0))
 
+    def test_fatal_output_is_a_failure_even_after_a_long_wait(self):
+        self.assertTrue(backends._failed(
+            0, "avformat demux error: Could not open http://127.0.0.1/stream", 9.0))
+        self.assertTrue(backends._failed(0, "moov atom not found", 9.0))
+
     def test_run_vlc_without_executable(self):
         with patch.object(backends, "find_executable", return_value=None):
             outcome = backends.run_vlc(self.request)

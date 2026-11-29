@@ -21,6 +21,14 @@ FAILURE_PATTERNS = (
     "unable to open", "not supported", "error while decoding",
 )
 
+# These messages are deterministic playback failures, even when a player takes
+# a while to print them (for example after waiting on a slow HTTP response).
+FATAL_OUTPUT_PATTERNS = (
+    "could not open", "moov atom not found", "demux error", "demuxer error",
+    "http 503", "503 service unavailable", "failed to recognize file format",
+    "unrecognized file format", "invalid data found when processing input",
+)
+
 RELATIVE_PATHS = {
     "vlc": (("VideoLAN", "VLC", "vlc.exe"), ("VLC", "vlc.exe"),
             ("vlc.exe",), ("vlc",), ("bin", "vlc")),
@@ -136,6 +144,8 @@ def _failed(returncode: int, output: str, elapsed: float,
     lowered = output.lower()
     if returncode != 0:
         return True
+    if any(pattern in lowered for pattern in FATAL_OUTPUT_PATTERNS):
+        return True
     if elapsed < min_seconds and any(pattern in lowered for pattern in FAILURE_PATTERNS):
         return True
     return elapsed < 0.5 and "error" in lowered
@@ -193,7 +203,7 @@ def run_mpv(request: PlayRequest) -> RunOutcome:
 
 
 def open_torrent(url: str) -> bool:
-    """Magnets are handed to the OS torrent handler, never to VLC/mpv."""
+    """Last-resort OS torrent handoff when local torrent streaming fails."""
     try:
         opened = webbrowser.open(url)
     except (OSError, webbrowser.Error):
