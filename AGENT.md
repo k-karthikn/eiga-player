@@ -1,22 +1,25 @@
 # AGENT.md — eiga-player
 
 Standalone Windows/Linux URL player. One URL in → VLC, mpv, or a native webview
-player window. No scraping, no bundled browser/player engine, no companion app.
+player window. No scraping, no bundled browser/media player, no companion app;
+the bundled libtorrent engine streams magnets and `.torrent` URLs locally.
 
 ## Layout
 - `src/eiga_player/main.py` (PyInstaller entry), `src/eiga_player/`: implementation
 - `__init__.py` library API (`PlayRequest`, `play`/`route`, `__version__`); CLI parsing
   and exit codes stay in `cli.py`/`main.py`; `route()` only returns a bool
 - `models.py` validation · `cli.py` flags/JSON · `router.py` decision chain
-- `backends.py` VLC/mpv + yt-dlp shim · `preflight.py` HTTP probe
+- `backends.py` VLC/mpv + OS torrent fallback + yt-dlp shim · `preflight.py` HTTP probe
+- `torrent.py` libtorrent session + signed loopback Range server
 - `webview_player.py` OS window · `browser.py` signed loopback proxy · `assets/hls.min.js`
 - `tests/` unittest · `scripts/set_version.py` · `.github/workflows/build.yml`
 
 ## Behavior
 YouTube → mpv. Other URLs → VLC → mpv → webview window. Embed/watch pages load
 directly in that window; direct media/HLS uses the loopback `<video>` proxy. Magnets
-→ OS torrent handler. System browser only if webview fails. `kind` is
-`media|stream|magnet`; there is no `mode` flag.
+and HTTP(S) `.torrent` URLs → bundled libtorrent → tokenized loopback HTTP stream →
+VLC/mpv/window; the OS torrent handler is only the engine-failure fallback. System
+browser only if webview fails. `kind` is `media|stream|magnet`; there is no `mode` flag.
 
 ## Commands
 ```bash
@@ -42,7 +45,9 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
   stdlib extensions, site-packages, `gi`, typelibs (including the explicitly
   collected `WebKit2` and `Soup` typelibs) and `hls.min.js`.
 - Do not UPX-compress Windows builds: Wine fails to initialize the compressed
-  `python314.dll` before the app starts. Linux binaries may stay UPX-compressed.
+  `python313.dll` before the app starts. Linux binaries may stay UPX-compressed.
+- Keep `libtorrent==2.0.14`: later 2.0.x releases dropped macOS 14 and some
+  Python 3.10 wheels. Bundle its shared library and hidden imports in the spec.
 - Version is in `pyproject.toml` and `src/eiga_player/__init__.py`;
   `scripts/set_version.py` updates both. Every push to `main` auto-bumps the patch
   from the latest release and publishes assets; a pushed `vX.Y.Z` tag forces an

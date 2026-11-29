@@ -7,8 +7,8 @@ a URL (or a JSON request) and it picks the right way to play it. It works on bot
 
 You supply the URL — the tool does not scrape sites, search catalogues, or choose
 releases. It handles direct media files, HLS playlists, YouTube links, embed/watch
-pages and magnet links, including the headers, referer and cookies those URLs often
-need.
+pages, magnet links and `.torrent` URLs, including the headers, referer and cookies
+those URLs often need.
 
 ## What it handles
 
@@ -17,7 +17,9 @@ need.
 3. **Embed / watch pages** → opened directly in a dedicated player window. They are
    detected automatically from `/embed/`, `/watch`, `#watch`, `.html`, etc.; use
    `--kind stream` if a site's URL needs help.
-4. **Magnet links** → handed to your operating system's torrent handler.
+4. **Magnet links and `.torrent` URLs** → streamed locally through the bundled
+   libtorrent engine, then played by VLC, mpv or the player window as a normal
+   HTTP video URL. Your OS torrent handler is used only if local streaming fails.
 5. If VLC and mpv both fail → a **dedicated player window**:
    - a normal OS window (title bar, no URL bar, tabs, or browser toolbar) backed by
      the system webview — WebView2 on Windows, WebKitGTK on Linux;
@@ -34,9 +36,10 @@ need.
    in JSON) to try alternate URLs in order. All candidates inherit the request's
    title, referer, headers and cookies. Only a detectable failure advances to the
    next candidate; the system-browser handoff is reserved for the final one.
-   Magnets and YouTube links always use their single-URL behavior.
+   Magnets, `.torrent` URLs and YouTube links always use their single-URL behavior.
 
-No browser or player engine is bundled — the tool uses what your system already has.
+No browser or media player is bundled — the tool uses what your system already has.
+A BSD-licensed `libtorrent` engine is bundled for torrent playback.
 
 ## Quick start
 
@@ -57,8 +60,9 @@ eiga-player "https://example.com/embed/first" --kind stream \
 # YouTube
 eiga-player "https://www.youtube.com/watch?v=xxxx"
 
-# Magnet
+# Magnet or .torrent URL
 eiga-player "magnet:?xt=urn:btih:..."
+eiga-player "https://example.com/movie.torrent"
 ```
 
 Unquoted `&` makes the shell treat the rest as a background command, so the player
@@ -147,6 +151,30 @@ usage: eiga-player [-h] [--json PATH] [--title TITLE] [--referer REFERER]
 `--header` and `--fallback` can be repeated. Run `eiga-player --help` for the
 full list. A single URL without fallbacks behaves exactly as before.
 
+## Torrent playback
+
+Magnets and HTTP(S) `.torrent` URLs are handled in-process by `libtorrent`. It finds
+peers via DHT/LSD/trackers and downloads the selected video file. The engine is driven
+with libtorrent's native piece deadlines: the container header and, for MP4 files,
+the possible `moov` tail are requested before playback starts. After that, every byte
+range the player asks for is translated into a deadline for the corresponding torrent
+piece, so libtorrent fetches what the player actually needs.
+
+The bytes are exposed as a tokenized URL on `127.0.0.1` using an ephemeral port, with
+HTTP `Range` support. **Seeking works** in VLC, mpv and the player window: a seek makes
+a new range request, eiga-player requests that piece on demand, and only verified bytes
+are served. A jump into a part of the file nobody in the swarm has cached may take a
+few seconds, depending on peers.
+
+Downloads use a temporary directory and are removed when playback ends. The stream
+is not seeded afterwards. If metadata cannot be resolved or no data pieces arrive in
+time, eiga-player prints peer/rate diagnostics and falls back to your OS torrent
+handler. Slow swarms can be given more time:
+
+```bash
+EIGA_TORRENT_INITIAL_WAIT=180 eiga-player "magnet:?xt=urn:btih:..."
+```
+
 ## System requirements and overrides
 
 VLC and mpv are found on `PATH` and in common install locations. You can force specific
@@ -164,7 +192,8 @@ or WebKitGTK on Linux (`libwebkit2gtk-4.1`, `gir1.2-webkit2-4.1`). VLC cannot re
 
 ## Install and build
 
-Python 3.10+ is required to build from source.
+Python 3.10–3.13 is required to build from source; `libtorrent` wheels are not yet
+published for Python 3.14.
 
 ```bash
 uv sync
@@ -187,10 +216,10 @@ On Windows:
 ```
 
 CI builds Linux x86_64 and Windows x86_64 binaries from the same spec. The binary
-includes Python, yt-dlp, httpx, pywebview and hls.js; it does **not** bundle VLC,
-mpv, WebView2/WebKitGTK or a browser. The same source also builds a wheel and sdist
-with `python -m build`; installing the package provides both `import eiga_player`
-and the `eiga-player` command.
+includes Python, yt-dlp, httpx, pywebview, hls.js and libtorrent; it does **not**
+bundle VLC, mpv, WebView2/WebKitGTK or a browser. The same source also builds a wheel
+and sdist with `python -m build`; installing the package provides both
+`import eiga_player` and the `eiga-player` command.
 
 ## Releases and version bumps
 
@@ -212,8 +241,11 @@ A release then contains `eiga-player-0.2.0-linux-x86_64` and
 
 The loopback proxy binds only to `127.0.0.1` on an ephemeral port. Every proxied URL is
 HMAC-signed with a per-run secret, so another local program cannot use the page to make
-the player fetch arbitrary URLs. Header values are checked for CR/LF injection. The
+the player fetch arbitrary URLs. The torrent stream uses the same loopback-only model
+with a random per-run path token. Header values are checked for CR/LF injection. The
 bundled `hls.js` is a JavaScript file, not a browser.
+
+`libtorrent` is distributed under the BSD 3-Clause license.
 
 ## Disclaimer
 

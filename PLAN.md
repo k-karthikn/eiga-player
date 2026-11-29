@@ -62,10 +62,14 @@ CLI flags override JSON fields when both are supplied. Exit codes: `0` success,
 
 | Input | Route |
 | --- | --- |
-| `magnet:` | OS torrent handler via `webbrowser.open`; print magnet if it fails |
+| `magnet:` / HTTP(S) `.torrent` | bundled libtorrent → tokenized loopback HTTP stream → VLC → mpv → player window; OS torrent handler only if streaming fails |
 | YouTube / yt-dlp host (`youtube.com`, `youtu.be`, `m.youtube.com`, `music.youtube.com`, configurable list) | mpv directly (mpv `--ytdl` + yt-dlp) |
 | `kind=stream`, HTML/embed page, URL with `#watch` | browser fallback: open the page itself |
 | Direct media (`.mp4/.mkv/.webm/...`, HLS `.m3u8`, or probed `video/*`/`application/octet-stream`) | VLC → mpv → browser proxy player |
+
+The torrent HTTP adapter translates `Range` offsets into libtorrent piece deadlines,
+so VLC/mpv seeking pulls the requested piece on demand instead of waiting for a full
+sequential download to reach it. Bytes are served only after the piece verifies.
 
 A **preflight check** (`httpx`, 5 s timeout, ranged GET or HEAD with the supplied
 headers/referer/cookies) avoids launching a doomed player. Preflight failures are
@@ -135,7 +139,9 @@ engine bundles per platform; the router/backends stay unchanged.
     cli.py             # argparse, JSON input, exit codes
     models.py          # PlayRequest dataclass, validation
     router.py          # classification + fallback chain
-    backends.py        # executable discovery, VLC/mpv/torrent runs, shim
+    backends.py        # executable discovery, VLC/mpv runs, OS torrent fallback, shim
+    torrent.py         # libtorrent session, header/tail + on-demand piece deadlines,
+                       # loopback range server with verified-byte reads
     preflight.py       # httpx reachability check
     browser.py         # webbrowser + loopback proxy + HLS rewrite
     assets/hls.min.js  # vendored once, served by the proxy
@@ -147,7 +153,8 @@ engine bundles per platform; the router/backends stay unchanged.
 
 - Input parsing: URL/flags, JSON from stdin/file, bad input → exit 2.
 - Routing: YouTube → mpv only; normal → VLC then mpv; stream page → browser;
-  magnet → torrent handler; kind=stream preserved.
+  magnet/`.torrent` → local libtorrent stream → VLC/mpv/window, with the OS handler
+  only as a failure fallback; kind=stream preserved.
 - Failure chain: missing VLC, non-zero exit, early-exit-with-errors → mpv; both
   fail → browser; browser fails → clear manual-copy message + exit 1.
 - Proxy: headers/referer/cookies forwarded, `Range` forwarded, HLS playlist and
