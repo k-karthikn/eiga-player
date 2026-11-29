@@ -6,13 +6,9 @@ import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
-from PyInstaller.utils.hooks.gi import get_gi_typelibs
 
 root = Path(SPECPATH)
 is_windows = sys.platform.startswith('win')
-
-webview_datas, webview_binaries, webview_hidden = collect_all('webview')
-libtorrent_datas, libtorrent_binaries, libtorrent_hidden = collect_all('libtorrent')
 
 # pywebview ships backends for every OS. Keep only the ones this build can use.
 platforms = {'edgechromium', 'winforms', 'win32', 'mshtml'} if is_windows else {'gtk'}
@@ -25,6 +21,11 @@ def keep_hidden(name):
         return True
     return name.split('.')[2] in platforms
 
+# Filter during collection so unsupported backends (for example Android) are
+# never imported, instead of warning and then being dropped afterwards.
+webview_datas, webview_binaries, webview_hidden = collect_all(
+    'webview', filter_submodules=keep_hidden, on_error='ignore')
+libtorrent_datas, libtorrent_binaries, libtorrent_hidden = collect_all('libtorrent')
 webview_hidden = [name for name in webview_hidden if keep_hidden(name)]
 
 excludes = ['tkinter', 'unittest', 'test', 'tests', 'pydoc']
@@ -36,21 +37,44 @@ if not is_windows:
     hiddenimports.append('gi')
 
 # PyInstaller has gi hooks for Gtk/Gdk but not for WebKit2 or Soup. Collect only
-# their typelib data and dynamic imports; the OS shared libraries stay external.
+# the first available typelib version for each namespace; the OS shared libraries
+# stay external. Probe first so unavailable legacy versions do not emit warnings.
 gi_typelib_datas = []
 if not is_windows:
-    for namespace, version in (('WebKit2', '4.1'), ('Soup', '3.0'),
-                               ('WebKit2', '4.0'), ('Soup', '2.4')):
+    from PyInstaller.utils.hooks.gi import get_gi_typelibs
+
+    def run_python_probe(code):
         try:
-            _, datas, hidden = get_gi_typelibs(namespace, version)
-        except Exception:
-            continue
-        for item in datas:
-            if item not in gi_typelib_datas:
-                gi_typelib_datas.append(item)
-        for name in hidden:
-            if name not in hiddenimports:
-                hiddenimports.append(name)
+            return subprocess.run(
+                [sys.executable, '-c', code], stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, check=False).returncode == 0
+        except OSError:
+            return False
+
+    def gi_typelib_available(namespace, version):
+        return run_python_probe(
+            f"import gi; gi.require_version({namespace!r}, {version!r})")
+
+    # JavaScriptCore has no PyInstaller module hook, so adding it as a hidden
+    # import only produces an error. Its typelib is still collected as data.
+    skip_gi_hidden = {'gi.repository.JavaScriptCore'}
+
+    for namespace, versions in (('WebKit2', ('4.1', '4.0')),
+                                ('Soup', ('3.0', '2.4'))):
+        for version in versions:
+            if not gi_typelib_available(namespace, version):
+                continue
+            try:
+                _, datas, hidden = get_gi_typelibs(namespace, version)
+            except Exception:
+                continue
+            for item in datas:
+                if item not in gi_typelib_datas:
+                    gi_typelib_datas.append(item)
+            for name in hidden:
+                if name not in hiddenimports and name not in skip_gi_hidden:
+                    hiddenimports.append(name)
+            break
 
 # The PyInstaller entry now lives inside the importable package.
 package_modules = [
