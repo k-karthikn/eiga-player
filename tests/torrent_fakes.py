@@ -1,5 +1,7 @@
 """Shared offline fakes for the torrent test modules."""
 
+import time
+
 from eiga_player import torrent
 
 
@@ -40,14 +42,18 @@ class FakeInfo:
 
 
 class FakeReader:
-    def __init__(self, data, *, name="movie.mp4", timeout=False):
+    def __init__(self, data, *, name="movie.mp4", timeout=False, delay=0.0,
+                 error=None):
         self.data = data
         self.name = name
         self.total_size = len(data)
         self.timeout = timeout
+        self.delay = delay
+        self.error = error
         self.closed = False
         self.initial_waits = 0
         self.request_calls = 0
+        self.range_timeouts = []
 
     def request_initial_pieces(self):
         self.request_calls += 1
@@ -55,9 +61,14 @@ class FakeReader:
     def wait_for_initial(self, timeout=None):
         self.initial_waits += 1
 
-    def read_range(self, start, length):
-        if self.timeout:
+    def read_range(self, start, length, *, timeout=None):
+        self.range_timeouts.append(timeout)
+        if self.error is not None:
+            raise self.error
+        if self.timeout and timeout is not None:
             raise torrent.PieceTimeout("piece is not available yet")
+        if self.delay:
+            time.sleep(self.delay)
         yield self.data[start:start + length]
 
     def close(self):

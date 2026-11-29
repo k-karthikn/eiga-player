@@ -140,7 +140,8 @@ def open_stream(request: PlayRequest) -> TorrentStream:
         handle.set_sequential_download(True)
         errors.clear()
 
-        reader = PieceReader(lt, lt_session, handle, info, selected, temp.name, errors)
+        reader = PieceReader(lt, lt_session, handle, info, selected, temp.name,
+                             errors, stop=stop)
         reader.request_initial_pieces()
         wait = config.initial_wait()
         _status(f"Waiting for the first playable torrent pieces (up to {wait:.0f}s)...")

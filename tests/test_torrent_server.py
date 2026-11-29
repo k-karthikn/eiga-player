@@ -88,10 +88,18 @@ class StreamServerTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(response.read(), b"")
 
-    def test_missing_piece_returns_503(self):
+    def test_slow_piece_waits_instead_of_returning_503(self):
         self.reader.timeout = True
+        self.reader.delay = 0.2
+        response = self._request("GET", self.path, {"Range": "bytes=2-5"})
+        self.assertEqual(response.status, 206)
+        self.assertEqual(response.read(), b"2345")
+        self.assertEqual(self.reader.range_timeouts, [None])
+
+    def test_real_torrent_error_returns_500(self):
+        self.reader.error = torrent.TorrentError("torrent failed")
         response = self._request("GET", self.path)
-        self.assertEqual(response.status, 503)
+        self.assertEqual(response.status, 500)
         response.read()
 
 

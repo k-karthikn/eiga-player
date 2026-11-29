@@ -33,6 +33,7 @@ class BackendTests(unittest.TestCase):
         command = backends.vlc_command("/usr/bin/vlc", self.request)
         self.assertIn("--play-and-exit", command)
         self.assertIn("--no-one-instance", command)
+        self.assertIn("--http-reconnect", command)
         self.assertIn("--http-referrer=https://example.com/", command)
         self.assertEqual(command[-1], self.request.url)
 
@@ -41,6 +42,7 @@ class BackendTests(unittest.TestCase):
         self.assertIn("--referrer=https://example.com/", command)
         self.assertIn("--user-agent=UA", command)
         self.assertIn("--http-header-fields=X-Test: value", command)
+        self.assertIn(f"--network-timeout={backends.NETWORK_WAIT_SECONDS}", command)
         self.assertNotIn("--ytdl=yes", command)
         youtube = PlayRequest("https://www.youtube.com/watch?v=abc")
         self.assertIn("--ytdl=yes", backends.mpv_command("/usr/bin/mpv", youtube))

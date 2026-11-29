@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,6 +34,44 @@ class PieceReaderTests(unittest.TestCase):
             with patch.object(torrent.config, "PIECE_TIMEOUT", 0.1):
                 with self.assertRaises(torrent.PieceTimeout):
                     b"".join(reader.read_range(5, 2))
+            reader.close()
+
+    def test_range_reads_wait_indefinitely_when_requested(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready = []
+            handle = SimpleNamespace(status=lambda flags=None: SimpleNamespace(
+                pieces=[bool(ready)], error="", errc=None))
+            info = FakeInfo([FakeEntry("movie.mp4", 4)], piece_length=4)
+            (Path(directory) / "movie.mp4").write_bytes(b"abcd")
+            lt = SimpleNamespace(status_flags_t=SimpleNamespace(query_pieces=1))
+            reader = torrent.reader.PieceReader(
+                lt, None, handle, info,
+                torrent.selection.SelectedFile(0, "movie.mp4", 4, 0), directory, [])
+            timer = threading.Timer(0.1, lambda: ready.append(True))
+            timer.start()
+            with patch.object(torrent.config, "POLL_INTERVAL", 0.01):
+                self.assertEqual(b"".join(reader.read_range(1, 2, timeout=None)), b"bc")
+            timer.join()
+            reader.close()
+
+    def test_stop_event_cancels_unbounded_wait(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stop = threading.Event()
+            handle = SimpleNamespace(status=lambda flags=None: SimpleNamespace(
+                pieces=[False], error="", errc=None))
+            info = FakeInfo([FakeEntry("movie.mp4", 4)], piece_length=4)
+            (Path(directory) / "movie.mp4").write_bytes(b"abcd")
+            lt = SimpleNamespace(status_flags_t=SimpleNamespace(query_pieces=1))
+            reader = torrent.reader.PieceReader(
+                lt, None, handle, info,
+                torrent.selection.SelectedFile(0, "movie.mp4", 4, 0), directory, [],
+                stop=stop)
+            timer = threading.Timer(0.05, stop.set)
+            timer.start()
+            with patch.object(torrent.config, "POLL_INTERVAL", 0.01):
+                with self.assertRaises(torrent.TorrentError):
+                    b"".join(reader.read_range(0, 1, timeout=None))
+            timer.join()
             reader.close()
 
     def test_initial_piece_deadlines(self):

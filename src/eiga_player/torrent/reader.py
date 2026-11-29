@@ -13,17 +13,22 @@ from .selection import SelectedFile, needs_tail_probe
 from .session import status_error
 
 
+USE_DEFAULT_TIMEOUT = object()
+
+
 class PieceReader:
     """Read a file range only after every covering torrent piece is verified."""
 
     def __init__(self, lt: Any, session: Any, handle: Any, info: Any,
-                 selected: SelectedFile, save_path: str, errors: list[str]):
+                 selected: SelectedFile, save_path: str, errors: list[str],
+                 stop: threading.Event | None = None):
         self.lt = lt
         self.session = session
         self.handle = handle
         self.selected = selected
         self.save_path = save_path
         self.errors = errors
+        self.stop = stop
         self.piece_length = int(info.piece_length())
         self.piece_count = int(info.num_pieces())
         self._file: Any = None
@@ -77,12 +82,16 @@ class PieceReader:
         except Exception:
             return "peer status unavailable"
 
-    def _wait_pieces(self, indexes: list[int], timeout: float, message: str,
+    def _wait_pieces(self, indexes: list[int], timeout: float | None, message: str,
                      refresh: Any | None = None) -> None:
-        deadline = time.monotonic() + timeout
+        # ``timeout=None`` is used for HTTP range reads: a slow piece must never
+        # become a 503, because players treat 503 as a fatal media error.
+        deadline = time.monotonic() + timeout if timeout is not None else None
         last_refresh = 0.0
         for index in indexes:
             while not self._piece_ready(index):
+                if self.stop is not None and self.stop.is_set():
+                    raise TorrentError("torrent stream stopped")
                 now = time.monotonic()
                 if refresh is not None and now - last_refresh >= config.REFRESH_INTERVAL:
                     refresh()
@@ -91,7 +100,7 @@ class PieceReader:
                 error = status_error(status) or (self.errors[-1] if self.errors else "")
                 if error:
                     raise TorrentError(f"torrent download failed: {error}")
-                if now >= deadline:
+                if deadline is not None and now >= deadline:
                     raise PieceTimeout(
                         message.format(index=index, diagnostics=self._diagnostics()))
                 time.sleep(config.POLL_INTERVAL)
@@ -109,8 +118,11 @@ class PieceReader:
         except Exception:
             pass
 
-    def _wait_for_piece(self, index: int) -> None:
-        self._wait_pieces([index], config.PIECE_TIMEOUT,
+    def _wait_for_piece(self, index: int,
+                        timeout: float | None | object = USE_DEFAULT_TIMEOUT) -> None:
+        if timeout is USE_DEFAULT_TIMEOUT:
+            timeout = config.PIECE_TIMEOUT
+        self._wait_pieces([index], timeout,
                           "piece {index} is not available yet ({diagnostics})",
                           refresh=lambda: self.request_piece(index))
 
@@ -175,7 +187,8 @@ class PieceReader:
                           "moov piece {index} is not available yet ({diagnostics})",
                           refresh=self.request_initial_pieces)
 
-    def read_range(self, start: int, length: int) -> Iterator[bytes]:
+    def read_range(self, start: int, length: int, *,
+                   timeout: float | None | object = USE_DEFAULT_TIMEOUT) -> Iterator[bytes]:
         if start < 0 or length < 0 or start + length > self.total_size:
             raise ValueError("range outside torrent file")
         position = start
@@ -185,7 +198,7 @@ class PieceReader:
             piece_index = disk_offset // self.piece_length
             in_piece = disk_offset % self.piece_length
             take = min(remaining, self.piece_length - in_piece, config.CHUNK_SIZE)
-            self._wait_for_piece(piece_index)
+            self._wait_for_piece(piece_index, timeout)
             try:
                 with self._lock:
                     handle = self._open_file()

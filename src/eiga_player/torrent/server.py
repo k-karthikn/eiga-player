@@ -132,12 +132,12 @@ def make_server(reader: Any, media_type: str,
                 self._headers(status, length, content_range)
                 return
 
-            chunks = reader.read_range(start, end - start + 1)
+            # Keep a range request open until its pieces verify. Returning 503
+            # for a slow piece makes VLC/mpv abandon playback, so only real
+            # torrent errors are reported as HTTP failures.
+            chunks = reader.read_range(start, end - start + 1, timeout=None)
             try:
                 first = next(chunks)
-            except PieceTimeout as exc:
-                self._error(503, str(exc), head)
-                return
             except TorrentError as exc:
                 self._error(500, str(exc), head)
                 return

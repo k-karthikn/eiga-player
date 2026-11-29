@@ -29,6 +29,10 @@ FATAL_OUTPUT_PATTERNS = (
     "unrecognized file format", "invalid data found when processing input",
 )
 
+# A slow torrent piece keeps a Range request open. Give players enough time to
+# wait for it instead of dropping the connection while the swarm catches up.
+NETWORK_WAIT_SECONDS = 300
+
 RELATIVE_PATHS = {
     "vlc": (("VideoLAN", "VLC", "vlc.exe"), ("VLC", "vlc.exe"),
             ("vlc.exe",), ("vlc",), ("bin", "vlc")),
@@ -93,7 +97,8 @@ def find_executable(name: str, override_env: str,
 
 def vlc_command(executable: str, request: PlayRequest) -> list[str]:
     command = [executable, "--play-and-exit", "--no-one-instance",
-               "--no-loop", "--no-repeat", "--no-video-title-show"]
+               "--no-loop", "--no-repeat", "--no-video-title-show",
+               "--http-reconnect"]
     user_agent = request.headers.get("User-Agent", "eiga-player/0.1")
     command.append(f"--http-user-agent={user_agent}")
     if request.referer:
@@ -103,7 +108,8 @@ def vlc_command(executable: str, request: PlayRequest) -> list[str]:
 
 
 def mpv_command(executable: str, request: PlayRequest) -> list[str]:
-    command = [executable, "--force-window=yes", "--keep-open=no"]
+    command = [executable, "--force-window=yes", "--keep-open=no",
+               f"--network-timeout={NETWORK_WAIT_SECONDS}"]
     user_agent = request.headers.get("User-Agent", "eiga-player/0.1")
     command.append(f"--user-agent={user_agent}")
     referer = request.referer or request.headers.get("Referer", "")
