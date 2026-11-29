@@ -133,7 +133,8 @@ CLI flags override JSON fields.
 | `timeout` | Seconds before the player window auto-closes; `0` = until you close it |
 | `verbose` | Show local proxy request logs |
 
-Exit codes: `0` played, `1` every option failed, `2` bad input, `130` interrupted.
+Exit codes: `0` playback started (or played in the foreground), `1` background
+start failed or every option failed, `2` bad input, `130` interrupted.
 
 `--timeout` is handy for automation and testing; normal interactive use should leave
 it at `0` and close the window yourself.
@@ -144,12 +145,18 @@ it at `0` and close the window yourself.
 usage: eiga-player [-h] [--json PATH] [--title TITLE] [--referer REFERER]
                    [--header NAME: VALUE] [--cookies COOKIES]
                    [--fallback URL] [--kind {media,stream,magnet}]
-                   [--timeout SECONDS] [--verbose] [--version]
+                   [--timeout SECONDS] [--verbose] [--detach] [--no-detach]
+                   [--version]
                    [url]
 ```
 
-`--header` and `--fallback` can be repeated. Run `eiga-player --help` for the
-full list. A single URL without fallbacks behaves exactly as before.
+By default the CLI returns as soon as playback starts: a detached child owns the
+player and the local stream in its own session, so closing the terminal does not
+kill the window. The child's output goes to a temporary log whose path is printed
+at launch. Use `--no-detach` to keep the old behavior and wait in the terminal
+until the player closes. `--header` and `--fallback` can be repeated. Run
+`eiga-player --help` for the full list. A single URL without fallbacks behaves
+exactly as before.
 
 ## Torrent playback
 
@@ -164,8 +171,10 @@ what the player actually needs.
 The bytes are exposed as a tokenized URL on `127.0.0.1` using an ephemeral port, with
 HTTP `Range` support. **Seeking works** in VLC, mpv and the player window: a seek makes
 a new range request, eiga-player requests that piece on demand, and only verified bytes
-are served. A jump into a part of the file nobody in the swarm has cached may take a
-few seconds, depending on peers.
+are served. A jump into a part of the file nobody in the swarm has cached waits for the
+piece instead of returning an HTTP 503 — players treat 503 as a fatal media error and
+close the window. VLC reconnects on a dropped connection and mpv is given a long
+network timeout while the swarm catches up.
 
 Downloads use a temporary directory and are removed when playback ends. The stream
 is not seeded afterwards. If metadata cannot be resolved or no data pieces arrive in

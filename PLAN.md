@@ -137,6 +137,7 @@ engine bundles per platform; the router/backends stay unchanged.
     __init__.py
     __main__.py
     cli.py             # argparse, JSON input, exit codes
+    detach.py          # detached background child (own session + log)
     models.py          # PlayRequest dataclass, validation
     router.py          # classification + fallback chain
     backends.py        # executable discovery, VLC/mpv runs, OS torrent fallback, shim
@@ -147,7 +148,7 @@ engine bundles per platform; the router/backends stay unchanged.
     browser_page.py    # player HTML + HLS playlist rewrite
     assets/hls.min.js  # vendored once, served by the proxy
   tests/
-    test_cli.py, test_router.py, test_backends.py, test_browser.py
+    test_cli.py, test_detach.py, test_router.py, test_backends.py, test_browser.py
 ```
 
 ## Tests (offline, `unittest` + `httpx.MockTransport` + mocked `subprocess`)

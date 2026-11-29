@@ -9,7 +9,8 @@ the bundled libtorrent engine streams magnets and `.torrent` URLs locally.
 - `__init__.py` library API (`PlayRequest`, `play`/`route`, `__version__`); CLI parsing
   and exit codes stay in `cli.py`/`main.py`; `route()` only returns a bool
 - `models.py` validation · `cli.py` flags/JSON · `router.py` decision chain
-- `backends.py` VLC/mpv + OS torrent fallback + yt-dlp shim · `preflight.py` HTTP probe
+- `detach.py` background child (new session, stdin payload, log) · `backends.py`
+  VLC/mpv + OS torrent fallback + yt-dlp shim · `preflight.py` HTTP probe
 - `torrent/` local torrent package: `config.py` limits, `errors.py` exceptions,
   `selection.py` file choice, `session.py` libtorrent setup/alerts/metadata,
   `reader.py` verified piece reads, `server.py` signed loopback Range server,
@@ -23,7 +24,9 @@ YouTube → mpv. Other URLs → VLC → mpv → webview window. Embed/watch page
 directly in that window; direct media/HLS uses the loopback `<video>` proxy. Magnets
 and HTTP(S) `.torrent` URLs → bundled libtorrent → tokenized loopback HTTP stream →
 VLC/mpv/window; the OS torrent handler is only the engine-failure fallback. System
-browser only if webview fails. `kind` is `media|stream|magnet`; there is no `mode` flag.
+browser only if webview fails. The CLI detaches by default; `--no-detach` waits in
+the terminal. Torrent Range requests wait for slow pieces instead of returning 503.
+`kind` is `media|stream|magnet`; there is no `mode` flag.
 
 ## Commands
 ```bash
