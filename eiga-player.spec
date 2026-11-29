@@ -12,6 +12,7 @@ root = Path(SPECPATH)
 is_windows = sys.platform.startswith('win')
 
 webview_datas, webview_binaries, webview_hidden = collect_all('webview')
+libtorrent_datas, libtorrent_binaries, libtorrent_hidden = collect_all('libtorrent')
 
 # pywebview ships backends for every OS. Keep only the ones this build can use.
 platforms = {'edgechromium', 'winforms', 'win32', 'mshtml'} if is_windows else {'gtk'}
@@ -29,7 +30,8 @@ webview_hidden = [name for name in webview_hidden if keep_hidden(name)]
 excludes = ['tkinter', 'unittest', 'test', 'tests', 'pydoc']
 excludes += [f'webview.platforms.{name}' for name in sorted(unused_platforms)]
 
-hiddenimports = webview_hidden + [f'webview.platforms.{p}' for p in sorted(platforms)]
+hiddenimports = (webview_hidden + libtorrent_hidden
+                 + [f'webview.platforms.{p}' for p in sorted(platforms)] + ['libtorrent'])
 if not is_windows:
     hiddenimports.append('gi')
 
@@ -54,7 +56,7 @@ if not is_windows:
 package_modules = [
     'eiga_player', 'eiga_player.cli', 'eiga_player.main', 'eiga_player.models',
     'eiga_player.router', 'eiga_player.preflight', 'eiga_player.backends',
-    'eiga_player.browser', 'eiga_player.webview_player',
+    'eiga_player.browser', 'eiga_player.torrent', 'eiga_player.webview_player',
 ]
 for module in package_modules:
     if module not in hiddenimports:
@@ -63,9 +65,9 @@ for module in package_modules:
 a = Analysis(
     [str(root / 'src' / 'eiga_player' / 'main.py')],
     pathex=[str(root / 'src')],
-    binaries=webview_binaries,
+    binaries=webview_binaries + libtorrent_binaries,
     datas=[(str(root / 'src' / 'eiga_player' / 'assets' / 'hls.min.js'),
-            'eiga_player/assets')] + webview_datas + gi_typelib_datas,
+            'eiga_player/assets')] + webview_datas + libtorrent_datas + gi_typelib_datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
@@ -147,7 +149,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=not is_windows,  # Windows Python DLL breaks when stripped
-    # UPX-compressing python314.dll makes Wine fail with "DLL initialization
+    # UPX-compressing python313.dll makes Wine fail with "DLL initialization
     # failed". Real Windows tolerates it, but the release should also run under
     # Wine, so leave Windows binaries uncompressed.
     upx=not is_windows,

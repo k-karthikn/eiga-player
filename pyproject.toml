@@ -7,9 +7,11 @@ name = "eiga-player"
 version = "0.2.0"
 description = "Standalone URL player: VLC, mpv and a dedicated player-window fallback"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 dependencies = [
     "httpx>=0.28.1",
+    # Pinned: later 2.0.x releases dropped macOS 14 and some Python 3.10 wheels.
+    "libtorrent==2.0.14",
     "PyGObject>=3.50; sys_platform == 'linux'",
     "pywebview>=6.2.1",
     "yt-dlp>=2025.1.1",

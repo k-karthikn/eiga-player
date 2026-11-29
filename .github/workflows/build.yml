@@ -113,10 +113,19 @@ jobs:
                 exit 1
               }
             done
+            grep -qi 'libtorrent' <<<"$archive" || {
+              echo "Missing bundled libtorrent library" >&2
+              exit 1
+            }
           else
-            pyi-archive_viewer -l dist/eiga-player.exe | grep -qi 'libssl-3.dll'
-            pyi-archive_viewer -l dist/eiga-player.exe | grep -qi 'libcrypto-3.dll'
-            python -c "import sys; from PyInstaller.archive.readers import CArchiveReader; d = CArchiveReader('dist/eiga-player.exe').extract('python314.dll'); sys.exit('python314.dll is UPX-compressed; Wine cannot load it' if b'UPX!' in d[:4096] else 0)"
+            archive=$(pyi-archive_viewer -l dist/eiga-player.exe)
+            grep -qi 'libssl-3.dll' <<<"$archive"
+            grep -qi 'libcrypto-3.dll' <<<"$archive"
+            grep -qi 'libtorrent' <<<"$archive" || {
+              echo "Missing bundled libtorrent library" >&2
+              exit 1
+            }
+            python -c "import sys; from PyInstaller.archive.readers import CArchiveReader; d = CArchiveReader('dist/eiga-player.exe').extract('python313.dll'); sys.exit('python313.dll is UPX-compressed; Wine cannot load it' if b'UPX!' in d[:4096] else 0)"
           fi
 
       - name: Upload binary artifact
