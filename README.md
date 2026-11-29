@@ -27,7 +27,14 @@ need.
 6. **Fallback:** if that window cannot start, the URL is opened in your system
    browser. On Linux, missing PyGObject/WebKitGTK is detected before pywebview
    is asked to create a window, so no GTK/Qt import tracebacks are printed. If no
-   browser opens either, the URL is printed for manual copying.
+   browser opens either, the URL is printed for manual copying. Stream pages that
+   report `MEDIA_NOT_FOUND` / "Media not found" are treated as failures, so the
+   player can try the next candidate instead of leaving you on a dead embed.
+7. **Candidate list:** repeat `--fallback URL` (or pass `fallbacks` / `candidates`
+   in JSON) to try alternate URLs in order. All candidates inherit the request's
+   title, referer, headers and cookies. Only a detectable failure advances to the
+   next candidate; the system-browser handoff is reserved for the final one.
+   Magnets and YouTube links always use their single-URL behavior.
 
 No browser or player engine is bundled — the tool uses what your system already has.
 
@@ -42,6 +49,10 @@ eiga-player "https://example.com/movie.mp4" \
 
 # Embed page — quote URLs containing '&'
 eiga-player "https://embed.vidsrc.si/embed/tv/95479/1/1?autoplay=1&ds_lang=en"
+
+# Dead embed with a backup, in priority order
+eiga-player "https://example.com/embed/first" --kind stream \
+  --fallback "https://example.com/embed/second"
 
 # YouTube
 eiga-player "https://www.youtube.com/watch?v=xxxx"
@@ -94,7 +105,8 @@ eiga-player --json - <<'EOF'
   "headers": {"User-Agent": "Mozilla/5.0"},
   "cookies": "session=abc",
   "kind": "stream",
-  "timeout": 0
+  "timeout": 0,
+  "fallbacks": ["https://example.com/embed/backup"]
 }
 EOF
 ```
@@ -113,6 +125,7 @@ CLI flags override JSON fields.
 | `headers` | Object of HTTP header strings |
 | `cookies` | Cookie header |
 | `kind` | `media` (media file/playlist), `stream` (embed/watch page), or `magnet` |
+| `fallbacks` / `candidates` | Ordered alternate URLs tried when the previous candidate fails |
 | `timeout` | Seconds before the player window auto-closes; `0` = until you close it |
 | `verbose` | Show local proxy request logs |
 
@@ -126,12 +139,13 @@ it at `0` and close the window yourself.
 ```
 usage: eiga-player [-h] [--json PATH] [--title TITLE] [--referer REFERER]
                    [--header NAME: VALUE] [--cookies COOKIES]
-                   [--kind {media,stream,magnet}] [--timeout SECONDS]
-                   [--verbose] [--version]
+                   [--fallback URL] [--kind {media,stream,magnet}]
+                   [--timeout SECONDS] [--verbose] [--version]
                    [url]
 ```
 
-`--header` can be repeated. Run `eiga-player --help` for the full list.
+`--header` and `--fallback` can be repeated. Run `eiga-player --help` for the
+full list. A single URL without fallbacks behaves exactly as before.
 
 ## System requirements and overrides
 

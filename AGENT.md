@@ -53,5 +53,9 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
   a pywebview window: `Gtk`/`Gdk` 3.0, then `WebKit2` 4.1 + `Soup` 3.0 with a
   `WebKit2` 4.0 + `Soup` 2.4 fallback. Checking `WebKit` or just `webview` gives
   false results and pywebview prints GTK/Qt tracebacks before falling back.
+- The candidate list (`--fallback` / JSON `fallbacks`) is inherited metadata:
+  candidates share the primary URL's title/referer/headers/cookies. Advance only
+  on a detectable failure; a normal player close is success and the browser
+  handoff is for the final candidate. Never add provider-specific URLs here.
 - Update README and tests with behavior changes. When vendored into `eiga-cli`,
   sync the changed module there too.

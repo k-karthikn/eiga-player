@@ -65,6 +65,28 @@ class PlayRequestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PlayRequest("https://example.com/x", timeout=-1)
 
+    def test_fallbacks_are_normalized_and_deduplicated(self):
+        request = PlayRequest("https://example.com/watch", fallbacks=[
+            " https://backup.example/embed ",
+            "ftp://bad.example/x",
+            "https://example.com/watch",
+            " https://backup.example/embed ",
+        ])
+        self.assertEqual(("https://backup.example/embed",), request.fallbacks)
+        self.assertEqual(("https://example.com/watch", "https://backup.example/embed"),
+                         request.candidate_urls)
+
+    def test_fallbacks_reject_non_strings(self):
+        with self.assertRaises(ValueError):
+            PlayRequest("https://example.com/watch", fallbacks=[42])
+
+    def test_json_candidates_alias(self):
+        request = PlayRequest.from_json_text(json.dumps({
+            "url": "https://example.com/watch",
+            "candidates": ["https://backup.example/embed"],
+        }))
+        self.assertEqual(("https://backup.example/embed",), request.fallbacks)
+
 
 if __name__ == "__main__":
     unittest.main()

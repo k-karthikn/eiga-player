@@ -62,6 +62,13 @@ def webview_available() -> bool:
 class WebviewPlayer:
     """A normal player window backed by the OS webview, not a browser tab."""
 
+    # Known error text posted by the embed pages we support. Detection is
+    # best-effort: cross-origin pages may not expose their DOM to evaluate_js.
+    FAILURE_MARKERS = ("media_not_found", "media not found",
+                       "video source not available")
+    WATCH_INTERVAL = 2.0
+    WATCH_LIMIT = 20.0
+
     def __init__(self, request: PlayRequest):
         self.request = request
         self.proxy = BrowserPlayer(request)
@@ -69,6 +76,9 @@ class WebviewPlayer:
         self.timer: threading.Timer | None = None
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
+        self.watcher: threading.Thread | None = None
+        self._stop_watch = threading.Event()
+        self._failed = False
 
     def _is_page(self) -> bool:
         return self.request.is_page
@@ -87,6 +97,33 @@ class WebviewPlayer:
                 self.window.destroy()
             except Exception:
                 pass
+
+    def _failure_text(self) -> str | None:
+        """Return a known error marker from the loaded page, if readable."""
+        if not self._is_page() or self.window is None:
+            return None
+        try:
+            text = self.window.evaluate_js(
+                "(document.title || '') + '\\n' + "
+                "((document.body && document.body.innerText) || '')") or ""
+        except Exception:
+            return None
+        lowered = str(text).lower()
+        return next((marker for marker in self.FAILURE_MARKERS
+                     if marker in lowered), None)
+
+    def _watch_failures(self) -> None:
+        """Poll briefly for a dead embed, then close so the router can retry."""
+        elapsed = 0.0
+        while elapsed < self.WATCH_LIMIT and not self._stop_watch.wait(self.WATCH_INTERVAL):
+            elapsed += self.WATCH_INTERVAL
+            marker = self._failure_text()
+            if marker:
+                self._failed = True
+                print(f"[eiga-player] Stream page reports {marker}; "
+                      "trying another candidate.", file=sys.stderr)
+                self._close()
+                return
 
     def play(self) -> bool:
         if not webview_available():
@@ -107,13 +144,21 @@ class WebviewPlayer:
                 self.timer = threading.Timer(self.request.timeout, self._close)
                 self.timer.daemon = True
                 self.timer.start()
+            if self._is_page():
+                self.watcher = threading.Thread(target=self._watch_failures, daemon=True)
+                self.watcher.start()
             webview.start()
+            if self._failed:
+                return False
             print("[eiga-player] Webview player closed.")
             return True
         except Exception as exc:
             print(f"[eiga-player] Webview player failed: {exc}", file=sys.stderr)
             return False
         finally:
+            self._stop_watch.set()
+            if self.watcher is not None:
+                self.watcher.join(timeout=1)
             if self.timer is not None:
                 self.timer.cancel()
             if self.server is not None:

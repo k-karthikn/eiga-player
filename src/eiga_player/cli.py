@@ -30,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--header", action="append", default=[], metavar="NAME: VALUE",
                         help="Extra HTTP header (repeatable)")
     parser.add_argument("--cookies", help="Cookie header for the media request")
+    parser.add_argument("--fallback", action="append", default=[], metavar="URL",
+                        help="Alternate URL to try if the previous one fails (repeatable)")
     parser.add_argument("--kind", choices=("media", "stream", "magnet"),
                         help="URL kind: media file, stream page or magnet link")
     parser.add_argument("--timeout", type=int, metavar="SECONDS",
@@ -74,6 +76,8 @@ def build_request(argv: list[str] | None = None) -> PlayRequest:
             overrides["timeout"] = args.timeout
         if args.verbose:
             overrides["verbose"] = True
+        if args.fallback:
+            overrides["fallbacks"] = (*base.fallbacks, *args.fallback)
         return replace(base, **overrides)
 
     if not args.url:
@@ -87,6 +91,7 @@ def build_request(argv: list[str] | None = None) -> PlayRequest:
         kind=args.kind or "media",
         timeout=0 if args.timeout is None else args.timeout,
         verbose=args.verbose,
+        fallbacks=tuple(args.fallback),
     )
 
 

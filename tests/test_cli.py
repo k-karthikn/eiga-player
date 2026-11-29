@@ -22,6 +22,23 @@ class CliTests(unittest.TestCase):
         self.assertEqual(request.title, "New")
         self.assertEqual(request.timeout, 3)
 
+    def test_repeatable_fallbacks(self):
+        request = build_request(["https://example.com/watch", "--kind", "stream",
+                                 "--fallback", "https://a.example/embed",
+                                 "--fallback", "https://b.example/embed"])
+        self.assertEqual(("https://a.example/embed", "https://b.example/embed"),
+                         request.fallbacks)
+
+    def test_json_fallbacks_extend_cli_fallbacks(self):
+        payload = json.dumps({"url": "https://example.com/watch", "kind": "stream",
+                              "candidates": ["https://a.example/embed",
+                                             "https://b.example/embed"]})
+        with patch("sys.stdin", io.StringIO(payload)):
+            request = build_request(["--json", "-",
+                                     "--fallback", "https://c.example/embed"])
+        self.assertEqual(("https://a.example/embed", "https://b.example/embed",
+                          "https://c.example/embed"), request.fallbacks)
+
     def test_invalid_header(self):
         with self.assertRaises(ValueError):
             build_request(["https://example.com/x", "--header", "broken"])

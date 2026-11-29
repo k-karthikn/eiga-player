@@ -29,6 +29,25 @@ PAGE_PATH_RE = re.compile(
 )
 
 
+def _clean_fallbacks(value: object) -> tuple[str, ...]:
+    """Normalize an optional candidate list without accepting junk URLs."""
+    if value is None:
+        return ()
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise ValueError("fallbacks must be a list of URLs")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError("fallback URLs must be strings")
+        url = item.strip()
+        if not url or any(ord(char) < 32 for char in url):
+            continue
+        if urlsplit(url).scheme.lower() not in {"http", "https", "magnet"}:
+            continue
+        cleaned.append(url)
+    return tuple(dict.fromkeys(cleaned))
+
+
 def _clean_headers(value: object) -> dict[str, str]:
     if not isinstance(value, dict):
         raise ValueError("headers must be an object of string keys and values")
@@ -54,6 +73,7 @@ class PlayRequest:
     kind: str = "media"
     timeout: int = 0
     verbose: bool = False
+    fallbacks: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("title", "referer", "cookies"):
@@ -75,8 +95,15 @@ class PlayRequest:
             raise ValueError("timeout must be a non-negative integer.")
         object.__setattr__(self, "url", self.url.strip())
         object.__setattr__(self, "headers", _clean_headers(self.headers))
+        object.__setattr__(self, "fallbacks", tuple(
+            url for url in _clean_fallbacks(self.fallbacks) if url != self.url.strip()))
         if self.is_magnet:
             object.__setattr__(self, "kind", "magnet")
+
+    @property
+    def candidate_urls(self) -> tuple[str, ...]:
+        """Primary URL plus alternates, in the order they should be tried."""
+        return (self.url, *self.fallbacks)
 
     @property
     def is_magnet(self) -> bool:
@@ -143,6 +170,7 @@ class PlayRequest:
             kind=data.get("kind", "media"),
             timeout=data.get("timeout", 0),
             verbose=bool(data.get("verbose", False)),
+            fallbacks=data.get("fallbacks", data.get("candidates", ())),
         )
 
     @classmethod

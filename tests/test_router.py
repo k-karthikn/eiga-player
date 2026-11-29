@@ -116,6 +116,36 @@ class RouterTests(unittest.TestCase):
         window.assert_not_called()
         opener.assert_called_once_with(request)
 
+    def test_fallback_used_when_first_stream_page_fails(self):
+        request = PlayRequest("https://example.com/watch", kind="stream",
+                              fallbacks=("https://backup.example/embed",))
+        with native_window(), \
+             patch.object(router.webview_player, "WebviewPlayer") as window, \
+             patch.object(router.browser, "open_page") as browser:
+            window.return_value.play.side_effect = [False, True]
+            self.assertTrue(router.route(request))
+        self.assertEqual(["https://example.com/watch", "https://backup.example/embed"],
+                         [call.args[0].url for call in window.call_args_list])
+        browser.assert_not_called()
+
+    def test_browser_fallback_reserved_for_final_candidate(self):
+        request = PlayRequest("https://example.com/watch", kind="stream",
+                              fallbacks=("https://backup.example/embed",))
+        with native_window(), player(False), \
+             patch.object(router.browser, "open_page", return_value=True) as browser:
+            self.assertTrue(router.route(request))
+        browser.assert_called_once()
+        self.assertEqual("https://backup.example/embed", browser.call_args[0][0].url)
+
+    def test_successful_primary_skips_fallbacks(self):
+        request = PlayRequest("https://example.com/watch", kind="stream",
+                              fallbacks=("https://backup.example/embed",))
+        with native_window(), player(True) as window, \
+             patch.object(router.browser, "open_page") as browser:
+            self.assertTrue(router.route(request))
+        window.assert_called_once()
+        browser.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

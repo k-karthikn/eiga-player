@@ -127,6 +127,46 @@ class WebviewPlayerTests(unittest.TestCase):
              patch.object(webview_player, "_native_backend_available", return_value=True):
             self.assertFalse(WebviewPlayer(request).play())
 
+    def test_failure_marker_in_stream_page_closes_window(self):
+        module, window = fake_webview()
+        window.evaluate_js = MagicMock(return_value="MEDIA_NOT_FOUND")
+        request = PlayRequest("https://example.com/watch", kind="stream")
+        player = WebviewPlayer(request)
+        player.window = window
+        with patch.object(player, "_close") as close:
+            player._watch_failures()
+        self.assertTrue(player._failed)
+        close.assert_called_once()
+
+    def test_missing_marker_does_not_report_failure(self):
+        module, window = fake_webview()
+        window.evaluate_js = MagicMock(return_value="Playing")
+        request = PlayRequest("https://example.com/watch", kind="stream")
+        player = WebviewPlayer(request)
+        player.window = window
+        with patch.object(player, "_close") as close, \
+             patch.object(player, "_stop_watch") as stop:
+            stop.wait.side_effect = [False, True]
+            player._watch_failures()
+        self.assertFalse(player._failed)
+        close.assert_not_called()
+
+    def test_page_error_makes_play_return_false(self):
+        module, window = fake_webview()
+
+        def start():
+            player._failed = True
+            player._close()
+
+        module.start.side_effect = start
+        request = PlayRequest("https://example.com/watch", kind="stream")
+        player = WebviewPlayer(request)
+        with patch.dict(sys.modules, {"webview": module}), \
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}), \
+             patch.object(webview_player, "_native_backend_available", return_value=True), \
+             patch.object(player, "_watch_failures"):
+            self.assertFalse(player.play())
+
 
 if __name__ == "__main__":
     unittest.main()
