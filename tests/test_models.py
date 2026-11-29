@@ -35,6 +35,12 @@ class PlayRequestTests(unittest.TestCase):
         self.assertTrue(request.is_magnet)
         self.assertEqual(request.kind, "magnet")
 
+    def test_torrent_url_detection(self):
+        self.assertTrue(PlayRequest("https://example.com/movie.torrent").is_torrent)
+        self.assertTrue(PlayRequest("https://example.com/movie.TORRENT?x=1").is_torrent)
+        self.assertFalse(PlayRequest("https://example.com/movie.mp4").is_torrent)
+        self.assertFalse(PlayRequest("magnet:?xt=x").is_torrent)
+
     def test_youtube_hosts(self):
         for url in ("https://www.youtube.com/watch?v=x", "https://youtu.be/x",
                     "https://m.youtube.com/watch?v=x"):

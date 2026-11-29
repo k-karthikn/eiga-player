@@ -22,6 +22,8 @@ MEDIA_SUFFIXES = frozenset({
     ".ts", ".flv", ".wmv", ".mpeg", ".mpg", ".ogg", ".ogv",
 })
 
+TORRENT_SUFFIXES = frozenset({".torrent"})
+
 # Paths that are web pages (embed/watch pages), not direct media files.
 PAGE_PATH_RE = re.compile(
     r"(?:^|/)(?:embed|watch|e)(?:/|$)|\.(?:html?|php|aspx?|jsp)$",
@@ -108,6 +110,12 @@ class PlayRequest:
     @property
     def is_magnet(self) -> bool:
         return urlsplit(self.url).scheme.lower() == "magnet"
+
+    @property
+    def is_torrent(self) -> bool:
+        parts = urlsplit(self.url)
+        return (parts.scheme.lower() in {"http", "https"}
+                and Path(parts.path).suffix.lower() in TORRENT_SUFFIXES)
 
     @property
     def is_youtube(self) -> bool:
