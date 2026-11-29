@@ -156,9 +156,10 @@ full list. A single URL without fallbacks behaves exactly as before.
 Magnets and HTTP(S) `.torrent` URLs are handled in-process by `libtorrent`. It finds
 peers via DHT/LSD/trackers and downloads the selected video file. The engine is driven
 with libtorrent's native piece deadlines: the container header and, for MP4 files,
-the possible `moov` tail are requested before playback starts. After that, every byte
-range the player asks for is translated into a deadline for the corresponding torrent
-piece, so libtorrent fetches what the player actually needs.
+the possible `moov` tail are requested before playback starts and their deadlines are
+refreshed while waiting. After that, every byte range the player asks for is translated
+into a refreshed deadline for the corresponding torrent piece, so libtorrent fetches
+what the player actually needs.
 
 The bytes are exposed as a tokenized URL on `127.0.0.1` using an ephemeral port, with
 HTTP `Range` support. **Seeking works** in VLC, mpv and the player window: a seek makes
@@ -169,10 +170,11 @@ few seconds, depending on peers.
 Downloads use a temporary directory and are removed when playback ends. The stream
 is not seeded afterwards. If metadata cannot be resolved or no data pieces arrive in
 time, eiga-player prints peer/rate diagnostics and falls back to your OS torrent
-handler. Slow swarms can be given more time:
+handler. The default wait for the first playable pieces is 180 seconds; slow swarms
+can be given more time:
 
 ```bash
-EIGA_TORRENT_INITIAL_WAIT=180 eiga-player "magnet:?xt=urn:btih:..."
+EIGA_TORRENT_INITIAL_WAIT=300 eiga-player "magnet:?xt=urn:btih:..."
 ```
 
 ## System requirements and overrides

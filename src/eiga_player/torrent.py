@@ -28,11 +28,12 @@ from .models import PlayRequest
 
 METADATA_TIMEOUT = 45.0
 PIECE_TIMEOUT = 120.0
-INITIAL_WAIT = 60.0
+INITIAL_WAIT = 180.0
 INITIAL_PIECE_COUNT = 2
 HEAD_DEADLINE_MS = 10_000
 TAIL_DEADLINE_MS = 30_000
 STREAM_DEADLINE_MS = 5_000
+REFRESH_INTERVAL = 2.0
 POLL_INTERVAL = 0.2
 CHUNK_SIZE = 256 * 1024
 MAX_TORRENT_BYTES = 10 * 1024 * 1024
@@ -61,7 +62,7 @@ class PieceTimeout(TorrentError):
 
 
 def _status(message: str) -> None:
-    print(f"[eiga-player] {message}")
+    print(f"[eiga-player] {message}", flush=True)
 
 
 def _initial_wait() -> float:
@@ -290,16 +291,21 @@ class _PieceReader:
         except Exception:
             return "peer status unavailable"
 
-    def _wait_pieces(self, indexes: list[int], timeout: float,
-                     message: str) -> None:
+    def _wait_pieces(self, indexes: list[int], timeout: float, message: str,
+                     refresh: Any | None = None) -> None:
         deadline = time.monotonic() + timeout
+        last_refresh = 0.0
         for index in indexes:
             while not self._piece_ready(index):
+                now = time.monotonic()
+                if refresh is not None and now - last_refresh >= REFRESH_INTERVAL:
+                    refresh()
+                    last_refresh = now
                 status = self.handle.status()
                 error = _status_error(status) or (self.errors[-1] if self.errors else "")
                 if error:
                     raise TorrentError(f"torrent download failed: {error}")
-                if time.monotonic() >= deadline:
+                if now >= deadline:
                     raise PieceTimeout(
                         message.format(index=index, diagnostics=self._diagnostics()))
                 time.sleep(POLL_INTERVAL)
@@ -318,9 +324,9 @@ class _PieceReader:
             pass
 
     def _wait_for_piece(self, index: int) -> None:
-        self.request_piece(index)
         self._wait_pieces([index], PIECE_TIMEOUT,
-                          "piece {index} is not available yet ({diagnostics})")
+                          "piece {index} is not available yet ({diagnostics})",
+                          refresh=lambda: self.request_piece(index))
 
     def _read_ready_prefix(self, length: int) -> bytes:
         """Read bytes from already-verified pieces to inspect the container."""
@@ -372,14 +378,16 @@ class _PieceReader:
             return
         head = self._head_pieces()
         self._wait_pieces(head, timeout,
-                          "initial piece {index} is not available yet ({diagnostics})")
+                          "initial piece {index} is not available yet ({diagnostics})",
+                          refresh=self.request_initial_pieces)
         if not _needs_tail_probe(self.selected.path):
             return
         prefix_length = min(self.piece_length * len(head), 1024 * 1024)
         if b"moov" in self._read_ready_prefix(prefix_length):
             return
         self._wait_pieces(self._tail_pieces(head), timeout,
-                          "moov piece {index} is not available yet ({diagnostics})")
+                          "moov piece {index} is not available yet ({diagnostics})",
+                          refresh=self.request_initial_pieces)
 
     def read_range(self, start: int, length: int) -> Iterator[bytes]:
         if start < 0 or length < 0 or start + length > self.total_size:

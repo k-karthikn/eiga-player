@@ -271,11 +271,36 @@ class PieceReaderTests(unittest.TestCase):
             self.assertEqual(deadlines, [(0, torrent.STREAM_DEADLINE_MS)])
             reader.close()
 
+    def test_wait_refreshes_deadlines_until_piece_arrives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            refreshes = 0
+
+            def status(flags=None):
+                return SimpleNamespace(pieces=[refreshes >= 2], error="", errc=None)
+
+            def refresh():
+                nonlocal refreshes
+                refreshes += 1
+
+            handle = SimpleNamespace(status=status,
+                                     set_piece_deadline=lambda index, ms: None)
+            info = FakeInfo([FakeEntry("movie.mp4", 4)], piece_length=4)
+            lt = SimpleNamespace(status_flags_t=SimpleNamespace(query_pieces=1))
+            reader = torrent._PieceReader(
+                lt, None, handle, info,
+                torrent.SelectedFile(0, "movie.mp4", 4, 0), directory, [])
+            with patch.object(torrent, "REFRESH_INTERVAL", 0.0):
+                with patch.object(torrent, "POLL_INTERVAL", 0.01):
+                    reader._wait_pieces(
+                        [0], 1.0, "piece {index} is not available yet", refresh=refresh)
+            self.assertGreaterEqual(refreshes, 2)
+            reader.close()
+
     def test_initial_wait_checks_moov_tail_only_when_needed(self):
         with tempfile.TemporaryDirectory() as directory:
             reader = self._reader(directory, b"abcdefghijkl", [True] * 3)
             calls = []
-            reader._wait_pieces = lambda indexes, timeout, message: calls.append(
+            reader._wait_pieces = lambda indexes, timeout, message, refresh=None: calls.append(
                 tuple(indexes))
             reader.wait_for_initial()
             self.assertEqual(calls, [(0, 1), (2,)])
@@ -283,7 +308,7 @@ class PieceReaderTests(unittest.TestCase):
 
             reader = self._reader(directory, b"moovabcdefgh", [True] * 3)
             calls = []
-            reader._wait_pieces = lambda indexes, timeout, message: calls.append(
+            reader._wait_pieces = lambda indexes, timeout, message, refresh=None: calls.append(
                 tuple(indexes))
             reader.wait_for_initial()
             self.assertEqual(calls, [(0, 1)])
@@ -301,7 +326,7 @@ class PieceReaderTests(unittest.TestCase):
                 lt, None, handle, info,
                 torrent.SelectedFile(0, "movie.mkv", 12, 0), directory, [])
             calls = []
-            reader._wait_pieces = lambda indexes, timeout, message: calls.append(
+            reader._wait_pieces = lambda indexes, timeout, message, refresh=None: calls.append(
                 tuple(indexes))
             reader.wait_for_initial()
             self.assertEqual(calls, [(0, 1)])
