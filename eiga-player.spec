@@ -80,7 +80,12 @@ if not is_windows:
 package_modules = [
     'eiga_player', 'eiga_player.cli', 'eiga_player.main', 'eiga_player.models',
     'eiga_player.router', 'eiga_player.preflight', 'eiga_player.backends',
-    'eiga_player.browser', 'eiga_player.torrent', 'eiga_player.webview_player',
+    'eiga_player.browser', 'eiga_player.browser_page',
+    'eiga_player.torrent', 'eiga_player.torrent.config',
+    'eiga_player.torrent.errors', 'eiga_player.torrent.reader',
+    'eiga_player.torrent.selection', 'eiga_player.torrent.server',
+    'eiga_player.torrent.session', 'eiga_player.torrent.stream',
+    'eiga_player.webview_player',
 ]
 for module in package_modules:
     if module not in hiddenimports:
