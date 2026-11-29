@@ -49,10 +49,26 @@ class CliTests(unittest.TestCase):
 
     def test_main_exit_codes(self):
         with patch("eiga_player.cli.route", return_value=True):
-            self.assertEqual(main(["https://example.com/x"]), 0)
+            self.assertEqual(main(["--no-detach", "https://example.com/x"]), 0)
         with patch("eiga_player.cli.route", return_value=False):
-            self.assertEqual(main(["https://example.com/x"]), 1)
+            self.assertEqual(main(["--no-detach", "https://example.com/x"]), 1)
         self.assertEqual(main([]), 2)
+
+    def test_main_backgrounds_by_default(self):
+        with patch("eiga_player.cli.detach.spawn", return_value=True) as spawn:
+            self.assertEqual(main(["https://example.com/x"]), 0)
+        spawn.assert_called_once()
+        self.assertEqual(spawn.call_args.args[0].url, "https://example.com/x")
+        with patch("eiga_player.cli.detach.spawn", return_value=False):
+            self.assertEqual(main(["https://example.com/x"]), 1)
+
+    def test_internal_play_entry_point(self):
+        payload = json.dumps({"url": "https://example.com/x"})
+        with patch("sys.stdin", io.StringIO(payload)), \
+             patch("eiga_player.router.route", return_value=True) as route:
+            self.assertEqual(main(["--_play"]), 0)
+        route.assert_called_once()
+        self.assertEqual(route.call_args.args[0].url, "https://example.com/x")
 
     def test_internal_ytdlp_entry_point(self):
         with patch("yt_dlp.main", return_value=0) as entry:

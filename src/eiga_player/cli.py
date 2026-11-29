@@ -6,8 +6,8 @@ import argparse
 import sys
 from dataclasses import replace
 
-from . import __version__
-from .models import YTDLP_FLAG, PlayRequest
+from . import __version__, detach
+from .models import PLAY_FLAG, YTDLP_FLAG, PlayRequest
 from .router import route
 
 
@@ -38,6 +38,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Auto-close the player window after N seconds; 0 = wait for close")
     parser.add_argument("--verbose", action="store_true",
                         help="Show proxy request logs")
+    parser.add_argument("--no-detach", action="store_true",
+                        help="Wait here for the player to close (default: background it)")
+    parser.add_argument("--detach", action="store_true",
+                        help="Run playback in a detached background process (default)")
     parser.add_argument("--version", action="version", version=f"eiga-player {__version__}")
     return parser
 
@@ -99,11 +103,15 @@ def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] == YTDLP_FLAG:
         return _run_bundled_ytdlp(arguments[1:])
+    if arguments and arguments[0] == PLAY_FLAG:
+        return detach.serve()
     try:
         request = build_request(arguments)
     except ValueError as exc:
         print(f"eiga-player: {exc}", file=sys.stderr)
         return 2
+    if "--no-detach" not in arguments:
+        return 0 if detach.spawn(request) else 1
     try:
         played = route(request)
     except KeyboardInterrupt:

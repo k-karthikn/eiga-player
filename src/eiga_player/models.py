@@ -9,8 +9,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-# Internal argv marker: the one-file binary doubles as a yt-dlp launcher.
+# Internal argv markers: the binary doubles as a yt-dlp launcher and as the
+# detached playback child that owns a player window after the CLI returns.
 YTDLP_FLAG = "--_yt-dlp"
+PLAY_FLAG = "--_play"
 
 YOUTUBE_HOSTS = frozenset({
     "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com",
