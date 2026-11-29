@@ -140,10 +140,11 @@ engine bundles per platform; the router/backends stay unchanged.
     models.py          # PlayRequest dataclass, validation
     router.py          # classification + fallback chain
     backends.py        # executable discovery, VLC/mpv runs, OS torrent fallback, shim
-    torrent.py         # libtorrent session, header/tail + on-demand piece deadlines,
-                       # loopback range server with verified-byte reads
+    torrent/           # local torrent package: config, errors, selection,
+                       # session, reader, server, stream (+ __init__ facade)
     preflight.py       # httpx reachability check
-    browser.py         # webbrowser + loopback proxy + HLS rewrite
+    browser.py         # webbrowser + loopback proxy
+    browser_page.py    # player HTML + HLS playlist rewrite
     assets/hls.min.js  # vendored once, served by the proxy
   tests/
     test_cli.py, test_router.py, test_backends.py, test_browser.py

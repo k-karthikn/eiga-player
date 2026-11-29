@@ -10,8 +10,12 @@ the bundled libtorrent engine streams magnets and `.torrent` URLs locally.
   and exit codes stay in `cli.py`/`main.py`; `route()` only returns a bool
 - `models.py` validation · `cli.py` flags/JSON · `router.py` decision chain
 - `backends.py` VLC/mpv + OS torrent fallback + yt-dlp shim · `preflight.py` HTTP probe
-- `torrent.py` libtorrent session + signed loopback Range server
-- `webview_player.py` OS window · `browser.py` signed loopback proxy · `assets/hls.min.js`
+- `torrent/` local torrent package: `config.py` limits, `errors.py` exceptions,
+  `selection.py` file choice, `session.py` libtorrent setup/alerts/metadata,
+  `reader.py` verified piece reads, `server.py` signed loopback Range server,
+  `stream.py` lifecycle and `open_stream()`
+- `webview_player.py` OS window · `browser.py` signed loopback proxy ·
+  `browser_page.py` player HTML + HLS rewrite · `assets/hls.min.js`
 - `tests/` unittest · `scripts/set_version.py` · `.github/workflows/build.yml`
 
 ## Behavior
@@ -33,6 +37,10 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
 `EIGA_MPV`, `EIGA_NO_WEBVIEW=1`.
 
 ## Rules
+- Keep files small and modular: never dump a large all-in-one file or a long
+  do-everything function. Split a module past roughly 300 lines, or whenever it
+  mixes distinct responsibilities, into a package of focused modules with a thin
+  `__init__.py` facade so callers and tests keep a stable import surface.
 - Tests stay offline: mock subprocess/webbrowser/httpx; never launch real playback.
 - Keep Windows + Linux compatibility; CI run steps use `bash`.
 - Keep the one-file binary lean: the spec excludes OS GTK/WebKitGTK/ICU libraries,
