@@ -28,7 +28,7 @@ def route(request: PlayRequest) -> bool:
         result = preflight.probe(request)
         if result.ok and result.html:
             is_page = True
-            _status("Source returned a page: starting the player window.")
+            _status("Source returned a page; checking for a player window.")
         else:
             if not result.ok:
                 _status(f"Preflight could not reach the media ({result.reason}); "
@@ -40,15 +40,20 @@ def route(request: PlayRequest) -> bool:
             mpv = backends.run_mpv(request)
             if mpv.success:
                 return True
-            _status("mpv could not play it either; starting the player window.")
-    else:
-        _status("Embed/stream page: starting the player window.")
 
     player_request = replace(request, kind="stream") if is_page else request
-    if webview_player.WebviewPlayer(player_request).play():
-        return True
+    native_window = webview_player.webview_available()
+    if native_window:
+        if is_page:
+            _status("Embed/stream page: starting the player window.")
+        else:
+            _status("mpv could not play it either; starting the player window.")
+        if webview_player.WebviewPlayer(player_request).play():
+            return True
+        _status("Webview player failed; using browser fallback.")
+    else:
+        _status("Native player window unavailable; using browser fallback.")
 
-    _status("Webview player unavailable; using emergency browser fallback.")
     if is_page:
         return browser.open_page(request)
     return browser.BrowserPlayer(request).serve()

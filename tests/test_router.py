@@ -16,6 +16,11 @@ def player(success):
     return patch.object(router.webview_player, "WebviewPlayer", return_value=instance)
 
 
+def native_window(available=True):
+    return patch.object(router.webview_player, "webview_available",
+                        return_value=available)
+
+
 class RouterTests(unittest.TestCase):
     def test_magnet_uses_torrent_handler(self):
         with patch.object(router.backends, "open_torrent", return_value=True) as torrent:
@@ -32,7 +37,7 @@ class RouterTests(unittest.TestCase):
 
     def test_stream_page_uses_webview_window(self):
         request = PlayRequest("https://example.com/watch#watch", kind="stream")
-        with player(True) as window, \
+        with native_window(), player(True) as window, \
              patch.object(router.browser, "open_page") as browser:
             self.assertTrue(router.route(request))
         window.assert_called_once_with(request)
@@ -42,7 +47,8 @@ class RouterTests(unittest.TestCase):
         request = PlayRequest("https://example.com/page")
         probe = ProbeResult(ok=True, html=True)
         with patch.object(router.preflight, "probe", return_value=probe), \
-             player(True) as window, patch.object(router.backends, "run_vlc") as vlc:
+             native_window(), player(True) as window, \
+             patch.object(router.backends, "run_vlc") as vlc:
             self.assertTrue(router.route(request))
         vlc.assert_not_called()
         self.assertEqual(window.call_args[0][0].kind, "stream")
@@ -51,7 +57,7 @@ class RouterTests(unittest.TestCase):
         request = PlayRequest("https://embed.vidsrc.si/embed/tv/95479/1/1?autoplay=1")
         with patch.object(router.preflight, "probe") as probe, \
              patch.object(router.backends, "run_vlc") as vlc, \
-             player(True) as window:
+             native_window(), player(True) as window:
             self.assertTrue(router.route(request))
         probe.assert_not_called()
         vlc.assert_not_called()
@@ -78,7 +84,7 @@ class RouterTests(unittest.TestCase):
         with patch.object(router.preflight, "probe", return_value=ProbeResult(ok=False)), \
              patch.object(router.backends, "run_vlc", return_value=outcome(False)), \
              patch.object(router.backends, "run_mpv", return_value=outcome(False)), \
-             player(True) as window, \
+             native_window(), player(True) as window, \
              patch.object(router.browser, "BrowserPlayer") as browser:
             self.assertTrue(router.route(request))
         window.assert_called_once_with(request)
@@ -89,7 +95,7 @@ class RouterTests(unittest.TestCase):
         with patch.object(router.preflight, "probe", return_value=ProbeResult(ok=False)), \
              patch.object(router.backends, "run_vlc", return_value=outcome(False)), \
              patch.object(router.backends, "run_mpv", return_value=outcome(False)), \
-             player(False), \
+             native_window(), player(False), \
              patch.object(router.browser, "BrowserPlayer") as browser:
             browser.return_value.serve.return_value = True
             self.assertTrue(router.route(request))
@@ -97,9 +103,17 @@ class RouterTests(unittest.TestCase):
 
     def test_webview_failure_uses_emergency_browser_for_pages(self):
         request = PlayRequest("https://example.com/watch", kind="stream")
-        with player(False), \
+        with native_window(), player(False), \
              patch.object(router.browser, "open_page", return_value=True) as opener:
             self.assertTrue(router.route(request))
+        opener.assert_called_once_with(request)
+
+    def test_no_native_backend_skips_window_and_uses_browser(self):
+        request = PlayRequest("https://example.com/watch", kind="stream")
+        with native_window(False), player(True) as window, \
+             patch.object(router.browser, "open_page", return_value=True) as opener:
+            self.assertTrue(router.route(request))
+        window.assert_not_called()
         opener.assert_called_once_with(request)
 
 

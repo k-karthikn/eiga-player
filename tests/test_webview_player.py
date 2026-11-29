@@ -2,7 +2,7 @@ import os
 import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from eiga_player import webview_player
 from eiga_player.models import PlayRequest
@@ -18,19 +18,78 @@ def fake_webview(create_error=None):
     return module, window
 
 
+def fake_gi(reject=()):
+    def require_version(name, version=None):
+        for item in reject:
+            if item == name or item == (name, version):
+                raise ValueError(f"no {name} {version} typelib")
+    return SimpleNamespace(require_version=MagicMock(side_effect=require_version))
+
+
 class WebviewPlayerTests(unittest.TestCase):
     def test_availability_can_be_disabled(self):
         with patch.dict(os.environ, {"EIGA_NO_WEBVIEW": "1"}):
             self.assertFalse(webview_available())
         with patch.dict(sys.modules, {"webview": None}), \
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}), \
+             patch.object(webview_player, "_native_backend_available", return_value=True):
+            self.assertFalse(webview_available())
+
+    def test_linux_without_gi_is_unavailable(self):
+        def find_spec(name):
+            return object() if name == "webview" else None
+        with patch.object(webview_player.sys, "platform", "linux"), \
+             patch.object(webview_player.importlib.util, "find_spec", side_effect=find_spec), \
              patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
             self.assertFalse(webview_available())
+
+    def test_linux_without_webkit2_typelib_is_unavailable(self):
+        with patch.object(webview_player.sys, "platform", "linux"), \
+             patch.object(webview_player.importlib.util, "find_spec", return_value=object()), \
+             patch.dict(sys.modules, {"gi": fake_gi(reject={"WebKit2"})}), \
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+            self.assertFalse(webview_available())
+
+    def test_linux_without_soup_typelib_is_unavailable(self):
+        with patch.object(webview_player.sys, "platform", "linux"), \
+             patch.object(webview_player.importlib.util, "find_spec", return_value=object()), \
+             patch.dict(sys.modules, {"gi": fake_gi(reject={"Soup"})}), \
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+            self.assertFalse(webview_available())
+
+    def test_linux_with_webkit2_4_0_fallback_is_available(self):
+        module, _ = fake_webview()
+        gi = fake_gi(reject={("WebKit2", "4.1"), ("Soup", "3.0")})
+        with patch.object(webview_player.sys, "platform", "linux"), \
+             patch.object(webview_player.importlib.util, "find_spec", return_value=object()), \
+             patch.dict(sys.modules, {"gi": gi, "webview": module}), \
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+            self.assertTrue(webview_available())
+        calls = gi.require_version.call_args_list
+        self.assertIn(call("Gdk", "3.0"), calls)
+        self.assertIn(call("WebKit2", "4.0"), calls)
+        self.assertIn(call("Soup", "2.4"), calls)
+
+    def test_linux_with_gtk_and_webkit2_is_available(self):
+        module, _ = fake_webview()
+        gi = fake_gi()
+        with patch.object(webview_player.sys, "platform", "linux"), \
+             patch.object(webview_player.importlib.util, "find_spec", return_value=object()), \
+             patch.dict(sys.modules, {"gi": gi, "webview": module}), \
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+            self.assertTrue(webview_available())
+        calls = gi.require_version.call_args_list
+        self.assertIn(call("Gtk", "3.0"), calls)
+        self.assertIn(call("Gdk", "3.0"), calls)
+        self.assertIn(call("WebKit2", "4.1"), calls)
+        self.assertIn(call("Soup", "3.0"), calls)
 
     def test_media_uses_local_player_page(self):
         module, _ = fake_webview()
         request = PlayRequest("https://example.com/movie.mp4", title="Leo")
         with patch.dict(sys.modules, {"webview": module}), \
-             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}), \
+             patch.object(webview_player, "_native_backend_available", return_value=True):
             self.assertTrue(WebviewPlayer(request).play())
         module.start.assert_called_once()
         args, kwargs = module.create_window.call_args
@@ -44,7 +103,8 @@ class WebviewPlayerTests(unittest.TestCase):
         module, _ = fake_webview()
         request = PlayRequest("https://example.com/watch#watch", kind="stream")
         with patch.dict(sys.modules, {"webview": module}), \
-             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}), \
+             patch.object(webview_player, "_native_backend_available", return_value=True):
             self.assertTrue(WebviewPlayer(request).play())
         self.assertEqual(module.create_window.call_args.kwargs["url"], request.url)
 
@@ -53,6 +113,7 @@ class WebviewPlayerTests(unittest.TestCase):
         request = PlayRequest("https://example.com/movie.mp4", timeout=2)
         with patch.dict(sys.modules, {"webview": module}), \
              patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}), \
+             patch.object(webview_player, "_native_backend_available", return_value=True), \
              patch.object(webview_player.threading, "Timer") as timer:
             WebviewPlayer(request).play()
         timer.assert_called_once()
@@ -62,7 +123,8 @@ class WebviewPlayerTests(unittest.TestCase):
         module, _ = fake_webview(create_error=RuntimeError("no display"))
         request = PlayRequest("https://example.com/movie.mp4")
         with patch.dict(sys.modules, {"webview": module}), \
-             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}), \
+             patch.object(webview_player, "_native_backend_available", return_value=True):
             self.assertFalse(WebviewPlayer(request).play())
 
 

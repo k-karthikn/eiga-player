@@ -24,8 +24,10 @@ need.
    - direct media/HLS is served through a small loopback proxy with a minimal
      `<video>` page (bundled `hls.js`), so referer/headers/cookies still reach the
      source.
-6. **Emergency only:** if that window cannot start, the URL is opened in your system
-   browser. If no browser opens either, the URL is printed for manual copying.
+6. **Fallback:** if that window cannot start, the URL is opened in your system
+   browser. On Linux, missing PyGObject/WebKitGTK is detected before pywebview
+   is asked to create a window, so no GTK/Qt import tracebacks are printed. If no
+   browser opens either, the URL is printed for manual copying.
 
 No browser or player engine is bundled — the tool uses what your system already has.
 

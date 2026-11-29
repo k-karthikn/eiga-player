@@ -47,8 +47,10 @@ def _native_backend_available() -> bool:
 
 
 def webview_available() -> bool:
-    """Whether pywebview and its platform backend can be imported."""
+    """Whether pywebview and a usable native backend can be started."""
     if os.environ.get("EIGA_NO_WEBVIEW"):
+        return False
+    if not _native_backend_available():
         return False
     try:
         importlib.import_module("webview")
