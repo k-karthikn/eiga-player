@@ -9,7 +9,7 @@ from .models import PlayRequest
 
 
 def _status(message: str) -> None:
-    print(f"[eiga-player] {message}")
+    print(f"[eiga-player] {message}", flush=True)
 
 
 def _route_one(request: PlayRequest, *, browser_fallback: bool = True,
