@@ -47,6 +47,26 @@ class BackendTests(unittest.TestCase):
         youtube = PlayRequest("https://www.youtube.com/watch?v=abc")
         self.assertIn("--ytdl=yes", backends.mpv_command("/usr/bin/mpv", youtube))
 
+    def test_mpv_command_forwards_cookies_without_duplicates(self):
+        request = PlayRequest("https://example.com/movie.mp4", cookies="fallback=1",
+                              headers={"Cookie": "session=abc"})
+        command = backends.mpv_command("/usr/bin/mpv", request)
+        self.assertEqual(
+            [part for part in command if part.startswith("--http-header-fields=")],
+            ["--http-header-fields=Cookie: session=abc"])
+
+        request = PlayRequest("https://example.com/movie.mp4", cookies="session=abc")
+        command = backends.mpv_command("/usr/bin/mpv", request)
+        self.assertIn("--http-header-fields=Cookie: session=abc", command)
+
+    def test_case_insensitive_user_agent_reaches_both_players(self):
+        request = PlayRequest("https://example.com/movie.mp4",
+                              headers={"user-agent": "UA/lowercase"})
+        self.assertIn("--http-user-agent=UA/lowercase",
+                      backends.vlc_command("/usr/bin/vlc", request))
+        self.assertIn("--user-agent=UA/lowercase",
+                      backends.mpv_command("/usr/bin/mpv", request))
+
     def test_failure_rules(self):
         self.assertTrue(backends._failed(1, "", 0.1))
         self.assertTrue(backends._failed(0, "403 Forbidden", 0.1))

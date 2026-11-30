@@ -12,6 +12,18 @@ def _status(message: str) -> None:
     print(f"[eiga-player] {message}", flush=True)
 
 
+def _vlc_can_send(request: PlayRequest) -> bool:
+    """Whether VLC's command line can carry all of the request's metadata.
+
+    VLC accepts a user agent and referrer, but has no command-line option for
+    cookies or arbitrary headers. Sending such a request through VLC would
+    silently drop credentials and waste a playback attempt.
+    """
+    headers = request.header_dict
+    extra = set(headers) - {"User-Agent", "Referer"}
+    return not request.cookies and not extra
+
+
 def _route_one(request: PlayRequest, *, browser_fallback: bool = True,
                skip_preflight: bool = False) -> bool:
     """Run the decision chain for one URL."""
@@ -28,10 +40,13 @@ def _route_one(request: PlayRequest, *, browser_fallback: bool = True,
                     "trying players anyway.")
 
     if not is_page:
-        vlc = backends.run_vlc(request)
-        if vlc.success:
-            return True
-        _status("VLC could not play it; trying mpv.")
+        if _vlc_can_send(request):
+            vlc = backends.run_vlc(request)
+            if vlc.success:
+                return True
+            _status("VLC could not play it; trying mpv.")
+        else:
+            _status("Cookies or custom headers need mpv; skipping VLC.")
         mpv = backends.run_mpv(request)
         if mpv.success:
             return True

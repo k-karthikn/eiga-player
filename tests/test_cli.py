@@ -62,6 +62,13 @@ class CliTests(unittest.TestCase):
         with patch("eiga_player.cli.detach.spawn", return_value=False):
             self.assertEqual(main(["https://example.com/x"]), 1)
 
+    def test_main_respects_abbreviated_no_detach(self):
+        with patch("eiga_player.cli.detach.spawn") as spawn, \
+             patch("eiga_player.cli.route", return_value=True) as route:
+            self.assertEqual(main(["--no-d", "https://example.com/x"]), 0)
+        spawn.assert_not_called()
+        route.assert_called_once()
+
     def test_internal_play_entry_point(self):
         payload = json.dumps({"url": "https://example.com/x"})
         with patch("sys.stdin", io.StringIO(payload)), \

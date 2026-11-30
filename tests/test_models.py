@@ -58,8 +58,22 @@ class PlayRequestTests(unittest.TestCase):
     def test_direct_media_is_not_page(self):
         for url in ("https://example.com/video.mp4",
                     "https://example.com/path/master.m3u8",
-                    "https://example.com/video/stream.ts"):
+                    "https://example.com/video/stream.ts",
+                    "https://example.com/watch/video.mp4",
+                    "https://embed.example.com/e/movie.mkv"):
             self.assertFalse(PlayRequest(url).is_page, url)
+
+    def test_header_names_are_case_insensitive_for_cookies_and_referer(self):
+        request = PlayRequest(
+            "https://example.com/x.mp4", referer="https://source.example/",
+            cookies="fallback=1",
+            headers={"cookie": "session=abc", "referer": "https://header.example/"})
+        headers = request.header_dict
+        self.assertEqual(headers["Cookie"], "session=abc")
+        self.assertEqual(headers["Referer"], "https://header.example/")
+        self.assertEqual(len(headers), 2)
+        self.assertEqual(request.header_lines,
+                         ["Cookie: session=abc", "Referer: https://header.example/"])
 
     def test_header_control_characters_are_dropped(self):
         request = PlayRequest("https://example.com/x", headers={

@@ -1,4 +1,5 @@
 include pyproject.toml
 include README.md
+include LICENSE
 recursive-include src/eiga_player/assets *.js
 recursive-include tests *.py

@@ -65,6 +65,12 @@ def _clean_headers(value: object) -> dict[str, str]:
     return clean
 
 
+def _canonical_header(name: str) -> str:
+    """Use one spelling for headers that have dedicated CLI/backend options."""
+    return {"referer": "Referer", "cookie": "Cookie",
+            "user-agent": "User-Agent"}.get(name.lower(), name)
+
+
 @dataclass(frozen=True)
 class PlayRequest:
     """One final URL plus the metadata needed to play it."""
@@ -140,6 +146,10 @@ class PlayRequest:
         if self.kind == "stream" or self.fragment == "watch":
             return True
         parts = urlsplit(self.url)
+        path = parts.path.lower()
+        # A media file under /watch/ or /embed/ is still media, not a page.
+        if path.endswith(tuple(MEDIA_SUFFIXES | TORRENT_SUFFIXES)):
+            return False
         host = (parts.hostname or "").lower()
         if host.startswith("embed.") or host == "player":
             return True
@@ -147,20 +157,16 @@ class PlayRequest:
 
     @property
     def header_lines(self) -> list[str]:
-        lines = [f"{key}: {value}" for key, value in self.headers.items()]
-        if self.referer and not any(key.lower() == "referer" for key in self.headers):
-            lines.append(f"Referer: {self.referer}")
-        if self.cookies and not any(key.lower() == "cookie" for key in self.headers):
-            lines.append(f"Cookie: {self.cookies}")
-        return lines
+        return [f"{key}: {value}" for key, value in self.header_dict.items()]
 
     @property
     def header_dict(self) -> dict[str, str]:
-        result = dict(self.headers)
-        if self.referer:
-            result.setdefault("Referer", self.referer)
-        if self.cookies:
-            result.setdefault("Cookie", self.cookies)
+        result = {_canonical_header(key): value for key, value in self.headers.items()}
+        names = {key.lower() for key in result}
+        if self.referer and "referer" not in names:
+            result["Referer"] = self.referer
+        if self.cookies and "cookie" not in names:
+            result["Cookie"] = self.cookies
         return result
 
     @classmethod

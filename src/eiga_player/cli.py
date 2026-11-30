@@ -59,8 +59,7 @@ def _headers(items: list[str]) -> dict[str, str]:
     return result
 
 
-def build_request(argv: list[str] | None = None) -> PlayRequest:
-    args = build_parser().parse_args(argv)
+def _build_request(args: argparse.Namespace) -> PlayRequest:
     extra = _headers(args.header)
 
     if args.json is not None:
@@ -99,18 +98,23 @@ def build_request(argv: list[str] | None = None) -> PlayRequest:
     )
 
 
+def build_request(argv: list[str] | None = None) -> PlayRequest:
+    return _build_request(build_parser().parse_args(argv))
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] == YTDLP_FLAG:
         return _run_bundled_ytdlp(arguments[1:])
     if arguments and arguments[0] == PLAY_FLAG:
         return detach.serve()
+    args = build_parser().parse_args(arguments)
     try:
-        request = build_request(arguments)
+        request = _build_request(args)
     except ValueError as exc:
         print(f"eiga-player: {exc}", file=sys.stderr)
         return 2
-    if "--no-detach" not in arguments:
+    if not args.no_detach:
         return 0 if detach.spawn(request) else 1
     try:
         played = route(request)

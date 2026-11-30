@@ -65,7 +65,7 @@ CLI flags override JSON fields when both are supplied. Exit codes: `0` success,
 | `magnet:` / HTTP(S) `.torrent` | bundled libtorrent → tokenized loopback HTTP stream → VLC → mpv → player window; OS torrent handler only if streaming fails |
 | YouTube / yt-dlp host (`youtube.com`, `youtu.be`, `m.youtube.com`, `music.youtube.com`, configurable list) | mpv directly (mpv `--ytdl` + yt-dlp) |
 | `kind=stream`, HTML/embed page, URL with `#watch` | browser fallback: open the page itself |
-| Direct media (`.mp4/.mkv/.webm/...`, HLS `.m3u8`, or probed `video/*`/`application/octet-stream`) | VLC → mpv → browser proxy player |
+| Direct media (`.mp4/.mkv/.webm/...`, HLS `.m3u8`, or probed `video/*`/`application/octet-stream`) | VLC → mpv → browser proxy player; cookies/custom headers skip VLC |
 
 The torrent HTTP adapter translates `Range` offsets into libtorrent piece deadlines,
 so VLC/mpv seeking pulls the requested piece on demand instead of waiting for a full
@@ -82,8 +82,9 @@ logged, not fatal: the chain still tries mpv and the browser.
 - `find_executable(name, override_env, extra_paths)` — `PATH` lookup plus Windows
   Program Files / `%LOCALAPPDATA%` and Linux standard locations; explicit overrides
   `EIGA_VLC`, `EIGA_MPV`, `EIGA_YTDLP`.
-- `run_vlc(url, ctx)` — `--play-and-exit`, `--no-one-instance`, referer,
-  user-agent and cookie options; capture stderr.
+- `run_vlc(url, ctx)` — `--play-and-exit`, `--no-one-instance`, referer and
+  user-agent options; capture stderr. VLC has no cookie/custom-header option, so
+  those requests go to mpv or the proxy instead.
 - `run_mpv(url, ctx)` — mpv with `--force-window=yes`, `--ytdl` for YouTube,
   `--referer`, `--user-agent`, `--http-header-fields`/`--header` for custom headers,
   `--script-opts=ytdl_hook-ytdl_path=...` where applicable.
@@ -170,19 +171,22 @@ metadata via the CLI or JSON input. The tool has no dependency on another applic
 
 ## Build / release
 
-- Linux: `uv sync && uv run pyinstaller --clean --onefile --name eiga-player main.py`
-  (manylinux container for broad glibc support).
-- Windows: same command via PowerShell → `eiga-player.exe`.
+- Linux: `./build.sh` (locked `uv sync`, CI checks, then
+  `uv run pyinstaller --clean --noconfirm eiga-player.spec`).
+- Windows: `./build.ps1` with the same checks → `eiga-player.exe`.
 - GitHub Actions matrix: `linux-x86_64`, `windows-x86_64` (plus aarch64/Termux if
   needed later). Assets uploaded per target.
 - Verify: `python -m unittest discover -s tests -v`, `python -m compileall -q src`,
-  manual `--json` smoke with mocked backends (no real playback in tests).
+  `python -m ruff check src tests scripts`, `scripts/check_bundle_modules.py`,
+  `scripts/check_docs.py`, `scripts/check_vendored_sync.py`, and an sdist clean-install
+  check via `scripts/check_sdist.py`. Tests stay offline with mocked backends.
 
 ## Build result
 
 Implemented as described, then revised after user feedback: the last-resort player
-is now a pywebview window instead of a browser tab. 48 offline tests pass,
-`compileall` is clean, and a one-file Linux binary was built with PyInstaller. Real
+is now a pywebview window instead of a browser tab. The offline test suite passes,
+`compileall` and ruff are clean, and a one-file Linux binary was built with
+PyInstaller. Real
 webview smoke tests under a temporary X server confirmed both the VLC → mpv →
 webview-window media chain (no browser opened) and the embed-page path. Embed/watch
 URLs (e.g. `/embed/...`) are now classified automatically and loaded directly in the

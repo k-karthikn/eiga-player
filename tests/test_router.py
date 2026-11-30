@@ -124,6 +124,25 @@ class RouterTests(unittest.TestCase):
              patch.object(router.backends, "run_vlc", return_value=outcome(True)):
             self.assertTrue(router.route(request))
 
+    def test_vlc_is_skipped_when_it_cannot_send_cookies_or_headers(self):
+        request = PlayRequest("https://example.com/movie.mp4", cookies="session=abc")
+        with patch.object(router.preflight, "probe",
+                          return_value=ProbeResult(ok=True, media=True)), \
+             patch.object(router.backends, "run_vlc") as vlc, \
+             patch.object(router.backends, "run_mpv", return_value=outcome(True)) as mpv:
+            self.assertTrue(router.route(request))
+        vlc.assert_not_called()
+        mpv.assert_called_once_with(request)
+
+        request = PlayRequest("https://example.com/movie.mp4",
+                              headers={"X-Token": "secret"})
+        with patch.object(router.preflight, "probe",
+                          return_value=ProbeResult(ok=True, media=True)), \
+             patch.object(router.backends, "run_vlc") as vlc, \
+             patch.object(router.backends, "run_mpv", return_value=outcome(True)):
+            self.assertTrue(router.route(request))
+        vlc.assert_not_called()
+
     def test_vlc_falls_back_to_mpv(self):
         request = PlayRequest("https://example.com/movie.mp4")
         with patch.object(router.preflight, "probe",

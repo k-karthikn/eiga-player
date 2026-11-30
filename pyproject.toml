@@ -7,6 +7,8 @@ name = "eiga-player"
 version = "0.2.0"
 description = "Standalone URL player: VLC, mpv and a dedicated player-window fallback"
 readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 requires-python = ">=3.10,<3.14"
 dependencies = [
     "httpx>=0.28.1",
@@ -32,7 +34,12 @@ include = ["eiga_player*"]
 [tool.setuptools.package-data]
 eiga_player = ["assets/*.js", "assets/hls.min.js"]
 
+[tool.ruff.lint]
+# Keep the gate focused on undefined names (missing imports, typos).
+select = ["F821"]
+
 [dependency-groups]
 dev = [
     "pyinstaller>=6.21.0",
+    "ruff>=0.9.0",
 ]

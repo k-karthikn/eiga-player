@@ -8,7 +8,7 @@ import re
 import sys
 from importlib.resources import files
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 
 def hls_script() -> str:
@@ -45,10 +45,18 @@ def rewrite_hls(text: str, base_url: str, sign) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_player_page(title: str, media_url: str) -> str:
+def is_hls_source(media_url: str) -> bool:
+    """Detect an HLS target, including one hidden in a signed proxy URL."""
+    target = parse_qs(urlsplit(media_url).query).get("u", [media_url])[0]
+    return target.split("?", 1)[0].lower().endswith(".m3u8")
+
+
+def render_player_page(title: str, media_url: str, *,
+                       is_hls: bool | None = None) -> str:
     """Build the minimal ``<video>`` page served by the loopback proxy."""
     safe_title = html.escape(title)
     source = json.dumps(media_url)
+    use_hls = is_hls if is_hls is not None else is_hls_source(media_url)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{safe_title}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -57,8 +65,9 @@ def render_player_page(title: str, media_url: str) -> str:
 <script src="/hls.min.js"></script>
 <script>
 const source = {source};
+const use_hls = {str(use_hls).lower()};
 const video = document.getElementById('player');
-if (/\\.m3u8(?:\\?|$)/i.test(source) && window.Hls && Hls.isSupported()) {{
+if (use_hls && window.Hls && Hls.isSupported()) {{
   const hls = new Hls({{enableWorker: true}});
   hls.loadSource(source);
   hls.attachMedia(video);

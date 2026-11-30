@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 root = Path(SPECPATH)
 is_windows = sys.platform.startswith('win')
@@ -31,8 +31,15 @@ webview_hidden = [name for name in webview_hidden if keep_hidden(name)]
 excludes = ['tkinter', 'unittest', 'test', 'tests', 'pydoc']
 excludes += [f'webview.platforms.{name}' for name in sorted(unused_platforms)]
 
-hiddenimports = (webview_hidden + libtorrent_hidden
-                 + [f'webview.platforms.{p}' for p in sorted(platforms)] + ['libtorrent'])
+# Discover package modules from the source tree instead of maintaining a
+# hand-written list: a forgotten module produces a binary that fails at import.
+hiddenimports = (
+    collect_submodules('eiga_player')
+    + webview_hidden
+    + libtorrent_hidden
+    + [f'webview.platforms.{p}' for p in sorted(platforms)]
+    + ['libtorrent']
+)
 if not is_windows:
     hiddenimports.append('gi')
 
@@ -76,20 +83,7 @@ if not is_windows:
                     hiddenimports.append(name)
             break
 
-# The PyInstaller entry now lives inside the importable package.
-package_modules = [
-    'eiga_player', 'eiga_player.cli', 'eiga_player.main', 'eiga_player.models',
-    'eiga_player.router', 'eiga_player.preflight', 'eiga_player.backends',
-    'eiga_player.detach', 'eiga_player.browser', 'eiga_player.browser_page',
-    'eiga_player.torrent', 'eiga_player.torrent.config',
-    'eiga_player.torrent.errors', 'eiga_player.torrent.reader',
-    'eiga_player.torrent.selection', 'eiga_player.torrent.server',
-    'eiga_player.torrent.session', 'eiga_player.torrent.stream',
-    'eiga_player.webview_player',
-]
-for module in package_modules:
-    if module not in hiddenimports:
-        hiddenimports.append(module)
+hiddenimports = list(dict.fromkeys(hiddenimports))
 
 a = Analysis(
     [str(root / 'src' / 'eiga_player' / 'main.py')],

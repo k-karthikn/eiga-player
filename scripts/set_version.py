@@ -12,6 +12,8 @@ SEMVER = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 DECLARATIONS = (
     ("pyproject.toml", r'(?m)^version = "[^"]*"$', 'version = "{}"'),
     ("src/eiga_player/__init__.py", r'(?m)^__version__ = "[^"]*"$', '__version__ = "{}"'),
+    ("uv.lock", r'(?m)^name = "eiga-player"\nversion = "[^"]*"$',
+     'name = "eiga-player"\nversion = "{}"'),
 )
 
 
@@ -21,7 +23,10 @@ def set_version(version: str, root: Path) -> None:
         raise ValueError(f"Invalid semantic version: {version!r}")
     for relative, pattern, template in DECLARATIONS:
         path = root / relative
-        text = path.read_text(encoding="utf-8")
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise RuntimeError(f"Version declaration file is missing: {path}") from exc
         updated, count = re.subn(pattern, template.format(version), text, count=1)
         if count != 1:
             raise RuntimeError(f"Version declaration not found in {path}")

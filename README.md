@@ -14,6 +14,7 @@ those URLs often need.
 
 1. **YouTube links** → mpv directly, with yt-dlp support built in.
 2. **Direct media / HLS URLs** → VLC first, then mpv if VLC is missing or fails.
+   Requests with cookies or arbitrary headers skip VLC, which cannot send them.
 3. **Embed / watch pages** → opened directly in a dedicated player window. They are
    detected automatically from `/embed/`, `/watch`, `#watch`, `.html`, etc.; use
    `--kind stream` if a site's URL needs help.
@@ -199,7 +200,9 @@ EIGA_NO_WEBVIEW=1          # skip the player window, test the emergency browser 
 
 The player window needs WebView2 on Windows (present on most Windows 10/11 installs)
 or WebKitGTK on Linux (`libwebkit2gtk-4.1`, `gir1.2-webkit2-4.1`). VLC cannot receive a
-`Cookie` header from the command line; mpv and the window proxy can.
+`Cookie` header or arbitrary headers from the command line, so eiga-player skips VLC
+when `--cookies` or `--header` extras are supplied; mpv and the window proxy can send
+them.
 
 ## Install and build
 
@@ -209,34 +212,45 @@ published for Python 3.14.
 ```bash
 uv sync
 uv run python -m unittest discover -s tests -v
+uv run python -m compileall -q src
+uv run ruff check src tests scripts
+uv run python scripts/check_bundle_modules.py
+uv run python scripts/check_docs.py
+uv run python scripts/check_vendored_sync.py
 uv run python -m eiga_player --help
 ```
 
 Build a single-file binary:
 
 ```bash
-./build.sh              # Linux/Termux → dist/eiga-player
-./build.sh --install    # also copy to ~/.local/bin
+./build.sh                      # Linux/Termux → dist/eiga-player
+./build.sh --install            # also copy to ~/.local/bin
+./build.sh --version 1.2.3      # build a specific release version
 ```
 
 On Windows:
 
 ```powershell
-.\build.ps1             # dist\eiga-player.exe
-.\build.ps1 -Install    # also copy to %LOCALAPPDATA%\Programs\eiga-player
+.\build.ps1                    # dist\eiga-player.exe
+.\build.ps1 -Install           # also copy to %LOCALAPPDATA%\Programs\eiga-player
+.\build.ps1 -Version 1.2.3     # build a specific release version
 ```
 
 CI builds Linux x86_64 and Windows x86_64 binaries from the same spec. The binary
 includes Python, yt-dlp, httpx, pywebview, hls.js and libtorrent; it does **not**
 bundle VLC, mpv, WebView2/WebKitGTK or a browser. The same source also builds a wheel
-and sdist with `python -m build`; installing the package provides both
-`import eiga_player` and the `eiga-player` command.
+and sdist with `uv build`; `python scripts/check_sdist.py` installs the sdist in a
+clean virtual environment and verifies the bundled `hls.js` asset. Installing the
+package provides both `import eiga_player` and the `eiga-player` command.
 
 ## Releases and version bumps
 
 **Every push to `main` publishes a release automatically.** CI reads the latest GitHub
-release tag and bumps the patch number (`v0.1.0` → `v0.1.1`), injects it into the
-binary, and uploads versioned assets. No manual tag or file edit is needed.
+release tag, bumps the patch number (`v0.1.0` → `v0.1.1`), commits the new version to a
+release commit, pushes a tag pointing at that commit, and lets the tag run build and
+publish. The tagged source, binary, wheel and sdist therefore report the same version.
+No manual tag or file edit is needed; PyPI uploads skip an already-published version,
+and the workflow can also be run manually from the Actions tab.
 
 To force an exact version instead, push a semantic tag:
 
@@ -256,7 +270,8 @@ the player fetch arbitrary URLs. The torrent stream uses the same loopback-only 
 with a random per-run path token. Header values are checked for CR/LF injection. The
 bundled `hls.js` is a JavaScript file, not a browser.
 
-`libtorrent` is distributed under the BSD 3-Clause license.
+`eiga-player` is distributed under the BSD 3-Clause license; see `LICENSE`.
+The bundled `libtorrent` engine is also BSD 3-Clause licensed.
 
 ## Disclaimer
 

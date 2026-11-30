@@ -16,14 +16,101 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Build ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+  prepare:
+    name: Resolve release version
+    runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_exists: ${{ steps.version.outputs.release_exists }}
+      ref: ${{ steps.version.outputs.ref }}
+      skip: ${{ steps.version.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+
+      # Resolve once, then tag a commit that actually contains the release
+      # version. The build jobs check out that ref, so the tag, source and
+      # binary all agree. A newly pushed tag starts its own publish run, so
+      # this run skips its builds. Pull requests only build; they never publish.
+      - name: Resolve version and tag the release commit
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          source_version=$(python -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')
+          source_base=${source_version%%[-+]*}
+          skip=false
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            release_exists=false
+            ref="v$version"
+          elif [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            version="$source_version"
+            release_exists=true
+            ref="$GITHUB_SHA"
+          else
+            if gh release view --json tagName -q .tagName > latest_tag.txt 2>/dev/null; then
+              latest=$(sed 's/^v//' latest_tag.txt)
+              if [[ "$latest" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+                candidate="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+                IFS=. read -r a b c <<<"$candidate"
+                IFS=. read -r x y z <<<"$source_base"
+                if (( a > x || (a == x && (b > y || (b == y && c > z))) )); then
+                  version="$candidate"
+                else
+                  version="$source_version"
+                fi
+              else
+                version="$source_version"
+              fi
+            else
+              version="$source_version"
+            fi
+
+            if gh release view "v$version" >/dev/null 2>&1; then
+              release_exists=true
+              version="$source_version"
+              ref="$GITHUB_SHA"
+            else
+              release_exists=false
+              python scripts/set_version.py "$version"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              if ! git diff --quiet; then
+                git add pyproject.toml src/eiga_player/__init__.py uv.lock
+                git commit -m "chore: release v$version"
+              fi
+              if ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+                git tag -a "v$version" -m "Release $version"
+                git push origin "refs/tags/v$version"
+                # The pushed tag starts its own build/publish run; skip this one
+                # so two runs cannot race to create the same release.
+                skip=true
+              fi
+              ref="v$version"
+            fi
+          fi
+
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          echo "release_exists=$release_exists" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          echo "Release version: $version (ref: $ref, exists: $release_exists, skip: $skip)"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -36,39 +123,14 @@ jobs:
             ext: ".exe"
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
 
       - uses: actions/setup-python@v7
         with:
           python-version-file: .python-version
 
-      # Push to main: next patch after the latest release (or the source version
-      # if there is no release yet). Pushed vX.Y.Z tag: use that exact version.
-      - name: Resolve version
-        id: version
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          source_version=$(python -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')
-          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            version="${GITHUB_REF_NAME#v}"
-          elif gh release view --json tagName -q .tagName > latest_tag.txt 2>/dev/null; then
-            latest=$(sed 's/^v//' latest_tag.txt)
-            if [[ "$latest" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-              version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
-            else
-              version="$source_version"
-            fi
-          else
-            version="$source_version"
-          fi
-          echo "value=$version" >> "$GITHUB_OUTPUT"
-          python scripts/set_version.py "$version"
-          if [[ "$GITHUB_REF_TYPE" != "tag" ]] && gh release view "v$version" >/dev/null 2>&1; then
-            echo "release_exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "release_exists=false" >> "$GITHUB_OUTPUT"
-          fi
+      - uses: astral-sh/setup-uv@v10
 
       - name: Install Linux webview build dependencies
         if: runner.os == 'Linux'
@@ -82,23 +144,35 @@ jobs:
 
       - name: Install dependencies
         shell: bash
-        run: python -m pip install --upgrade pip . "pyinstaller>=6.21.0"
+        run: uv sync --locked
 
       - name: Verify
         shell: bash
         run: |
-          python -m unittest discover -s tests -v
-          python -m compileall -q src
+          uv run python -m unittest discover -s tests -v
+          uv run python -m compileall -q src
+          uv run python -m ruff check src tests scripts
+          uv run python scripts/check_bundle_modules.py
+          uv run python scripts/check_docs.py
+          uv run python scripts/check_vendored_sync.py
 
       - name: Build binary
         shell: bash
-        run: python -m PyInstaller --clean --noconfirm eiga-player.spec
+        run: uv run pyinstaller --clean --noconfirm eiga-player.spec
 
       - name: Check binary version
         shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          dist/eiga-player${{ matrix.ext }} --version
-          dist/eiga-player${{ matrix.ext }} --_yt-dlp --version
+          binary="dist/eiga-player${{ matrix.ext }}"
+          actual=$("$binary" --version | tr -d '\r')
+          echo "$actual"
+          if [[ "$actual" != "eiga-player $EXPECTED_VERSION" ]]; then
+            echo "Binary reports '$actual'; expected 'eiga-player $EXPECTED_VERSION'." >&2
+            exit 1
+          fi
+          "$binary" --_yt-dlp --version
 
       - name: Check bundled TLS libraries
         shell: bash
@@ -107,12 +181,21 @@ jobs:
             archive=$(pyi-archive_viewer -l dist/eiga-player)
             for lib in libssl.so libcrypto.so gio_modules/libgiognutls.so \
               libgnutls.so libhogweed.so libnettle.so libp11-kit.so \
-              libidn2.so libunistring.so libtasn1.so libgmp.so; do
+              libidn2.so libunistring.so libtasn1.so libgmp.so \
+              gi_typelibs/Gtk-3.0.typelib gi_typelibs/Gdk-3.0.typelib; do
               grep -q "$lib" <<<"$archive" || {
-                echo "Missing bundled TLS library: $lib" >&2
+                echo "Missing bundled library or typelib: $lib" >&2
                 exit 1
               }
             done
+            grep -Eq 'gi_typelibs/WebKit2-(4\.1|4\.0)\.typelib' <<<"$archive" || {
+              echo "Missing bundled WebKit2 typelib" >&2
+              exit 1
+            }
+            grep -Eq 'gi_typelibs/Soup-(3\.0|2\.4)\.typelib' <<<"$archive" || {
+              echo "Missing bundled Soup typelib" >&2
+              exit 1
+            }
             grep -qi 'libtorrent' <<<"$archive" || {
               echo "Missing bundled libtorrent library" >&2
               exit 1
@@ -125,49 +208,67 @@ jobs:
               echo "Missing bundled libtorrent library" >&2
               exit 1
             }
-            python -c "import sys; from PyInstaller.archive.readers import CArchiveReader; d = CArchiveReader('dist/eiga-player.exe').extract('python313.dll'); sys.exit('python313.dll is UPX-compressed; Wine cannot load it' if b'UPX!' in d[:4096] else 0)"
+            python_dll=$(python -c 'import sys; print(f"python{sys.version_info.major}{sys.version_info.minor}.dll")')
+            python -c '
+            import sys
+            from PyInstaller.archive.readers import CArchiveReader
+
+            name = sys.argv[1]
+            data = CArchiveReader("dist/eiga-player.exe").extract(name)
+            if data is None:
+                raise SystemExit(f"Missing {name} in the bundle")
+            if b"UPX!" in data[:4096]:
+                raise SystemExit(f"{name} is UPX-compressed; Wine cannot load it")
+            print(f"{name} is not UPX-compressed")
+            ' "$python_dll"
           fi
 
       - name: Upload binary artifact
         uses: actions/upload-artifact@v7
         with:
-          name: eiga-player-${{ steps.version.outputs.value }}-${{ matrix.target }}
+          name: eiga-player-${{ needs.prepare.outputs.version }}-${{ matrix.target }}
           path: dist/eiga-player${{ matrix.ext }}
           if-no-files-found: error
 
   release:
-    name: Publish ${{ needs.build.outputs.version }}
-    if: github.event_name == 'push' && needs.build.outputs.release_exists == 'false'
-    needs: build
+    name: Publish ${{ needs.prepare.outputs.version }}
+    if: needs.prepare.outputs.release_exists == 'false'
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: eiga-player-${{ needs.build.outputs.version }}-*
+          pattern: eiga-player-${{ needs.prepare.outputs.version }}-*
           path: dist
           merge-multiple: true
 
       - name: Rename release assets
         shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          version="${{ needs.build.outputs.version }}"
-          mv dist/eiga-player "dist/eiga-player-${version}-linux-x86_64"
-          mv dist/eiga-player.exe "dist/eiga-player-${version}-windows-x86_64.exe"
+          mv dist/eiga-player "dist/eiga-player-${VERSION}-linux-x86_64"
+          mv dist/eiga-player.exe "dist/eiga-player-${VERSION}-windows-x86_64.exe"
 
       - name: Create GitHub release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ needs.build.outputs.version }}
+          tag_name: v${{ needs.prepare.outputs.version }}
+          target_commitish: ${{ needs.prepare.outputs.ref }}
           generate_release_notes: true
           files: dist/eiga-player-*
 
   publish-pypi:
-    name: Publish Python package ${{ needs.build.outputs.version }} to PyPI
-    if: github.event_name == 'push' && needs.build.outputs.release_exists == 'false'
-    needs: build
+    name: Publish Python package ${{ needs.prepare.outputs.version }} to PyPI
+    if: needs.prepare.outputs.release_exists == 'false'
+    needs: [prepare, release]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -175,27 +276,71 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
 
       - uses: actions/setup-python@v7
         with:
           python-version-file: .python-version
 
-      # Same version resolution as the binary builds: auto-bumped on main,
-      # exact when a vX.Y.Z tag was pushed.
-      - name: Set release version
-        run: python scripts/set_version.py "${{ needs.build.outputs.version }}"
+      - uses: astral-sh/setup-uv@v10
 
       - name: Build wheel and sdist
+        run: uv build
+
+      - name: Verify package version
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          python -m pip install --upgrade build
-          python -m build
+          python - <<'PY'
+          import glob
+          import os
+          import re
+          import tarfile
+          import zipfile
+
+          expected = os.environ["EXPECTED_VERSION"]
+
+          wheels = glob.glob("dist/*.whl")
+          if len(wheels) != 1:
+              raise SystemExit(f"Expected one wheel, found {wheels}")
+          with zipfile.ZipFile(wheels[0]) as archive:
+              metadata = next(name for name in archive.namelist()
+                              if name.endswith(".dist-info/METADATA"))
+              wheel_text = archive.read(metadata).decode("utf-8")
+          wheel_match = re.search(r"(?m)^Version: (.+)$", wheel_text)
+          wheel_version = wheel_match.group(1).strip() if wheel_match else "(missing)"
+          if wheel_version != expected:
+              raise SystemExit(f"Wheel version {wheel_version} != {expected}")
+
+          sdists = glob.glob("dist/*.tar.gz")
+          if len(sdists) != 1:
+              raise SystemExit(f"Expected one sdist, found {sdists}")
+          with tarfile.open(sdists[0]) as archive:
+              member = next(item for item in archive.getmembers()
+                            if item.name.endswith("/PKG-INFO"))
+              source = archive.extractfile(member)
+              sdist_text = source.read().decode("utf-8")
+          sdist_match = re.search(r"(?m)^Version: (.+)$", sdist_text)
+          sdist_version = sdist_match.group(1).strip() if sdist_match else "(missing)"
+          if sdist_version != expected:
+              raise SystemExit(f"Sdist version {sdist_version} != {expected}")
+
+          print(f"Wheel and sdist version: {expected}")
+          PY
+
+      - name: Test sdist clean install
+        run: uv run python scripts/check_sdist.py
 
       - name: Upload Python distributions
         uses: actions/upload-artifact@v7
         with:
-          name: python-package-${{ needs.build.outputs.version }}
+          name: python-package-${{ needs.prepare.outputs.version }}
           path: dist/*
           if-no-files-found: error
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true

@@ -17,11 +17,13 @@ the bundled libtorrent engine streams magnets and `.torrent` URLs locally.
   `stream.py` lifecycle and `open_stream()`
 - `webview_player.py` OS window · `browser.py` signed loopback proxy ·
   `browser_page.py` player HTML + HLS rewrite · `assets/hls.min.js`
-- `tests/` unittest · `scripts/set_version.py` · `.github/workflows/build.yml`
+- `tests/` unittest · `scripts/set_version.py` · `scripts/check_bundle_modules.py` · `.github/workflows/build.yml`
 
 ## Behavior
-YouTube → mpv. Other URLs → VLC → mpv → webview window. Embed/watch pages load
-directly in that window; direct media/HLS uses the loopback `<video>` proxy. Magnets
+YouTube → mpv. Other URLs → VLC → mpv → webview window, except that cookies or
+custom headers skip VLC (it cannot send them). A media suffix wins over page-path
+heuristics, so `/watch/movie.mp4` is still media. Embed/watch pages load directly
+in that window; direct media/HLS uses the loopback `<video>` proxy. Magnets
 and HTTP(S) `.torrent` URLs → bundled libtorrent → tokenized loopback HTTP stream →
 VLC/mpv/window; the OS torrent handler is only the engine-failure fallback. System
 browser only if webview fails. The CLI detaches by default; `--no-detach` waits in
@@ -33,8 +35,14 @@ the terminal. Torrent Range requests wait for slow pieces instead of returning 5
 uv sync
 .venv/bin/python -m unittest discover -s tests -v
 .venv/bin/python -m compileall -q src
+.venv/bin/python -m ruff check src tests scripts
+.venv/bin/python scripts/check_bundle_modules.py
+.venv/bin/python scripts/check_docs.py
+.venv/bin/python scripts/check_vendored_sync.py
 uv run --with build python -m build   # wheel + sdist in dist/
+.venv/bin/python scripts/check_sdist.py
 uv run pyinstaller --clean --noconfirm eiga-player.spec
+./build.sh [--version X.Y.Z] [--install]   # locked deps + CI checks + binary
 ```
 Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
 `EIGA_MPV`, `EIGA_NO_WEBVIEW=1`.
@@ -59,10 +67,20 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
   `python313.dll` before the app starts. Linux binaries may stay UPX-compressed.
 - Keep `libtorrent==2.0.14`: later 2.0.x releases dropped macOS 14 and some
   Python 3.10 wheels. Bundle its shared library and hidden imports in the spec.
-- Version is in `pyproject.toml` and `src/eiga_player/__init__.py`;
-  `scripts/set_version.py` updates both. Every push to `main` auto-bumps the patch
-  from the latest release and publishes assets; a pushed `vX.Y.Z` tag forces an
-  exact version. The same version builds a wheel/sdist and publishes to PyPI via
+- Header fidelity: `PlayRequest.header_dict` decodes `Referer`/`Cookie` case-insensitively
+  and adds the dedicated fields only once. VLC cannot carry cookies or arbitrary
+  headers, so the router skips it for those requests; mpv and the loopback proxy send
+  them. A media suffix overrides `/watch/`/`/embed/` page heuristics.
+- HLS detection in the player page must inspect the signed proxy URL's `u` parameter;
+  testing the proxy URL string itself misses `.m3u8` because it is query-encoded.
+- Version is in `pyproject.toml`, `src/eiga_player/__init__.py` and `uv.lock`;
+  `scripts/set_version.py` updates all three. `scripts/check_docs.py`,
+  `scripts/check_sdist.py` and `scripts/check_vendored_sync.py` guard docs, sdist and
+  vendored-copy drift. Every push to `main` auto-bumps the
+  patch from the latest release, tags a commit containing that version, and lets
+  the tag run build/publish so two runs cannot race; a pushed `vX.Y.Z` tag forces
+  an exact version. The same version
+  builds a wheel/sdist and publishes to PyPI via
   OIDC trusted publishing (no stored token). `MANIFEST.in` keeps `hls.min.js` in
   the sdist; `package-data` keeps it in the wheel.
 - `webview_available()` must verify the Linux backend before importing/creating
@@ -74,4 +92,5 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
   on a detectable failure; a normal player close is success and the browser
   handoff is for the final candidate. Never add provider-specific URLs here.
 - Update README and tests with behavior changes. When vendored into `eiga-cli`,
-  sync the changed module there too.
+  sync the changed module there too; `check_vendored_sync.py` reports drift and
+  `--strict` turns it into a failure.

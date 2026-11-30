@@ -1,6 +1,8 @@
+import io
 import threading
 import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
@@ -9,6 +11,7 @@ import httpx
 
 from eiga_player import browser as browser_module
 from eiga_player.browser import BrowserPlayer, rewrite_hls
+from eiga_player.browser_page import is_hls_source, render_player_page
 from eiga_player.models import PlayRequest
 
 
@@ -65,6 +68,50 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("&lt;Leo&gt;", page)
         self.assertIn("/hls.min.js", page)
         self.assertIn("/media?u=", page)
+
+    def test_player_page_detects_hls_behind_signed_proxy_url(self):
+        player = BrowserPlayer(PlayRequest("https://example.com/path/master.m3u8"))
+        media_url = player.proxy_url(player.target)
+        self.assertTrue(is_hls_source(media_url))
+        page = render_player_page("HLS", media_url)
+        self.assertIn("const use_hls = true;", page)
+        self.assertIn("Hls.isSupported()", page)
+
+        mp4_url = BrowserPlayer(PlayRequest("https://example.com/x.mp4")).proxy_url(
+            "https://example.com/x.mp4")
+        self.assertFalse(is_hls_source(mp4_url))
+        self.assertIn("const use_hls = false;", render_player_page("MP4", mp4_url))
+
+    def test_open_page_failure_prints_url(self):
+        request = PlayRequest("https://example.com/embed/1")
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("eiga_player.browser.webbrowser.open", return_value=False), \
+             redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertFalse(browser_module.open_page(request))
+        self.assertIn(request.url, stdout.getvalue())
+        self.assertIn("No browser opened", stderr.getvalue())
+
+    def test_serve_failure_prints_local_url(self):
+        player = BrowserPlayer(PlayRequest("https://example.com/x.mp4"))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch("eiga_player.browser.webbrowser.open", return_value=False), \
+             redirect_stdout(stdout), redirect_stderr(stderr):
+            self.assertFalse(player.serve())
+        printed = stdout.getvalue()
+        self.assertIn("http://127.0.0.1:", printed)
+        self.assertIn("/player?t=", printed)
+        self.assertIn("No browser opened", stderr.getvalue())
+
+    def test_proxy_error_is_reported_without_raising(self):
+        handler = SimpleNamespace(headers={}, send_response=MagicMock(),
+                                  send_header=MagicMock(), end_headers=MagicMock())
+        player = BrowserPlayer(PlayRequest("https://example.com/x.mp4"))
+        stderr = io.StringIO()
+        with patch.object(browser_module.httpx, "Client",
+                          side_effect=httpx.ConnectError("offline")), \
+             redirect_stderr(stderr):
+            player._proxy(handler, player.target)
+        self.assertIn("Proxy error: offline", stderr.getvalue())
 
     def test_serve_opens_local_player(self):
         player = BrowserPlayer(PlayRequest("https://example.com/x.mp4", timeout=1))

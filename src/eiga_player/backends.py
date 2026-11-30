@@ -99,7 +99,7 @@ def vlc_command(executable: str, request: PlayRequest) -> list[str]:
     command = [executable, "--play-and-exit", "--no-one-instance",
                "--no-loop", "--no-repeat", "--no-video-title-show",
                "--http-reconnect"]
-    user_agent = request.headers.get("User-Agent", "eiga-player/0.1")
+    user_agent = request.header_dict.get("User-Agent", "eiga-player/0.1")
     command.append(f"--http-user-agent={user_agent}")
     if request.referer:
         command.append(f"--http-referrer={request.referer}")
@@ -110,12 +110,13 @@ def vlc_command(executable: str, request: PlayRequest) -> list[str]:
 def mpv_command(executable: str, request: PlayRequest) -> list[str]:
     command = [executable, "--force-window=yes", "--keep-open=no",
                f"--network-timeout={NETWORK_WAIT_SECONDS}"]
-    user_agent = request.headers.get("User-Agent", "eiga-player/0.1")
+    headers = request.header_dict
+    user_agent = headers.get("User-Agent", "eiga-player/0.1")
     command.append(f"--user-agent={user_agent}")
-    referer = request.referer or request.headers.get("Referer", "")
+    referer = request.referer or headers.get("Referer", "")
     if referer:
         command.append(f"--referrer={referer}")
-    fields = [f"{key}: {value}" for key, value in request.headers.items()
+    fields = [f"{key}: {value}" for key, value in headers.items()
               if key.lower() not in {"user-agent", "referer"}]
     if fields:
         command.append("--http-header-fields=" + ",".join(fields))
