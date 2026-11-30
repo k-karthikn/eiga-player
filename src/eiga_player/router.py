@@ -57,7 +57,7 @@ def _route_one(request: PlayRequest, *, browser_fallback: bool = True,
         if is_page:
             _status("Embed/stream page: starting the player window.")
         else:
-            _status("mpv could not play it either; starting the player window.")
+            _status("mpv could not play it; starting the player window.")
         if webview_player.WebviewPlayer(player_request).play():
             return True
         _status("Webview player failed; using browser fallback." if browser_fallback
@@ -78,7 +78,10 @@ def _route_torrent(request: PlayRequest) -> bool:
         with torrent.open_stream(request) as stream:
             local = replace(request, url=stream.url, kind="media", referer="",
                             headers={}, cookies="", fallbacks=())
-            return _route_one(local, skip_preflight=True)
+            if _route_one(local, skip_preflight=True):
+                return True
+            _status("Local torrent stream could not play; using the OS torrent handler.")
+            return backends.open_torrent(request.url)
     except (torrent.TorrentError, OSError) as exc:
         _status(f"Torrent playback failed: {exc}; using the OS torrent handler.")
         return backends.open_torrent(request.url)

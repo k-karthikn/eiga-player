@@ -35,6 +35,12 @@ class PlayRequestTests(unittest.TestCase):
         self.assertTrue(request.is_magnet)
         self.assertEqual(request.kind, "magnet")
 
+    def test_kind_magnet_requires_magnet_or_torrent_url(self):
+        with self.assertRaises(ValueError):
+            PlayRequest("https://example.com/video.mp4", kind="magnet")
+        request = PlayRequest("https://example.com/movie.torrent", kind="magnet")
+        self.assertEqual(request.kind, "magnet")
+
     def test_torrent_url_detection(self):
         self.assertTrue(PlayRequest("https://example.com/movie.torrent").is_torrent)
         self.assertTrue(PlayRequest("https://example.com/movie.TORRENT?x=1").is_torrent)
@@ -74,6 +80,10 @@ class PlayRequestTests(unittest.TestCase):
         self.assertEqual(len(headers), 2)
         self.assertEqual(request.header_lines,
                          ["Cookie: session=abc", "Referer: https://header.example/"])
+
+    def test_empty_header_name_is_rejected(self):
+        with self.assertRaises(ValueError):
+            PlayRequest("https://example.com/x", headers={"": "value"})
 
     def test_header_control_characters_are_dropped(self):
         request = PlayRequest("https://example.com/x", headers={

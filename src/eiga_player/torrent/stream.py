@@ -54,7 +54,10 @@ class TorrentStream:
             pass
         if self._thread.is_alive():
             self._thread.join(timeout=2)
-        self._reader.close()
+        try:
+            self._reader.close()
+        except Exception:
+            pass
         try:
             self._session.remove_torrent(self._handle)
         except Exception:
@@ -97,6 +100,7 @@ def open_stream(request: PlayRequest) -> TorrentStream:
     handle = None
     server = None
     thread = None
+    reader: PieceReader | None = None
     success = False
     try:
         lt_session = engine.start_session(lt)
@@ -161,6 +165,11 @@ def open_stream(request: PlayRequest) -> TorrentStream:
     finally:
         if not success:
             stop.set()
+            if reader is not None:
+                try:
+                    reader.close()
+                except Exception:
+                    pass
             if server is not None:
                 try:
                     server.shutdown()
@@ -179,4 +188,7 @@ def open_stream(request: PlayRequest) -> TorrentStream:
                     lt_session.pause()
                 except Exception:
                     pass
-            temp.cleanup()
+            try:
+                temp.cleanup()
+            except Exception:
+                pass

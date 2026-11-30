@@ -101,7 +101,7 @@ def make_server(reader: Any, media_type: str,
             if not head:
                 try:
                     self.wfile.write(body)
-                except (BrokenPipeError, ConnectionResetError):
+                except OSError:
                     pass
 
         def _headers(self, status: int, length: int,
@@ -147,7 +147,7 @@ def make_server(reader: Any, media_type: str,
                 self.wfile.write(first)
                 for chunk in chunks:
                     self.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError):
+            except OSError:
                 pass
             except (PieceTimeout, TorrentError) as exc:
                 if verbose:

@@ -104,7 +104,8 @@ class BrowserTests(unittest.TestCase):
 
     def test_proxy_error_is_reported_without_raising(self):
         handler = SimpleNamespace(headers={}, send_response=MagicMock(),
-                                  send_header=MagicMock(), end_headers=MagicMock())
+                                  send_header=MagicMock(), end_headers=MagicMock(),
+                                  wfile=SimpleNamespace(write=MagicMock()))
         player = BrowserPlayer(PlayRequest("https://example.com/x.mp4"))
         stderr = io.StringIO()
         with patch.object(browser_module.httpx, "Client",
@@ -112,6 +113,8 @@ class BrowserTests(unittest.TestCase):
              redirect_stderr(stderr):
             player._proxy(handler, player.target)
         self.assertIn("Proxy error: offline", stderr.getvalue())
+        handler.send_response.assert_called_with(502)
+        handler.wfile.write.assert_called()
 
     def test_serve_opens_local_player(self):
         player = BrowserPlayer(PlayRequest("https://example.com/x.mp4", timeout=1))

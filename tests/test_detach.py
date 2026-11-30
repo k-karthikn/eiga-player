@@ -54,6 +54,17 @@ class DetachTests(unittest.TestCase):
              patch("builtins.open", mock_open()):
             self.assertFalse(detach.spawn(PlayRequest("https://example.com/x")))
 
+    def test_spawn_terminates_child_if_payload_write_fails(self):
+        process = MagicMock()
+        process.pid = 42
+        process.poll.return_value = None
+        process.stdin.write.side_effect = BrokenPipeError("closed")
+        with patch.object(detach.subprocess, "Popen", return_value=process), \
+             patch.object(detach, "_log_path", return_value="/tmp/opencode/eiga-terminate.log"), \
+             patch("builtins.open", mock_open()):
+            self.assertFalse(detach.spawn(PlayRequest("https://example.com/x")))
+        process.terminate.assert_called_once_with()
+
     def test_serve_rejects_bad_input(self):
         with patch("sys.stdin", io.StringIO("not json")):
             self.assertEqual(detach.serve(), 2)

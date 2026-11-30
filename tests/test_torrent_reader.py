@@ -74,6 +74,21 @@ class PieceReaderTests(unittest.TestCase):
             timer.join()
             reader.close()
 
+    def test_status_error_becomes_torrent_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            info = FakeInfo([FakeEntry("movie.mp4", 4)], piece_length=4)
+            (Path(directory) / "movie.mp4").write_bytes(b"abcd")
+            handle = SimpleNamespace(status=lambda flags=None: 1/0,
+                                     pieces=[False])
+            lt = SimpleNamespace(status_flags_t=SimpleNamespace(query_pieces=1))
+            reader = torrent.reader.PieceReader(
+                lt, None, handle, info,
+                torrent.selection.SelectedFile(0, "movie.mp4", 4, 0), directory, [])
+            with patch.object(torrent.config, "POLL_INTERVAL", 0.01):
+                with self.assertRaises(torrent.TorrentError):
+                    b"".join(reader.read_range(0, 1, timeout=1))
+            reader.close()
+
     def test_initial_piece_deadlines(self):
         with tempfile.TemporaryDirectory() as directory:
             deadlines = []

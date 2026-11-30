@@ -55,6 +55,7 @@ def spawn(request: PlayRequest) -> bool:
                                     | subprocess.DETACHED_PROCESS)
     else:
         options["start_new_session"] = True
+    process = None
     try:
         with open(path, "w", encoding="utf-8") as log:
             process = subprocess.Popen(child_command(), stdout=log, **options)
@@ -62,6 +63,17 @@ def spawn(request: PlayRequest) -> bool:
         process.stdin.write(payload(request).encode("utf-8"))
         process.stdin.close()
     except (OSError, TypeError, ValueError) as exc:
+        if process is not None:
+            try:
+                if process.stdin is not None:
+                    process.stdin.close()
+            except OSError:
+                pass
+            try:
+                if process.poll() is None:
+                    process.terminate()
+            except OSError:
+                pass
         Path(path).unlink(missing_ok=True)
         print(f"[eiga-player] Could not start background playback: {exc}",
               file=sys.stderr)

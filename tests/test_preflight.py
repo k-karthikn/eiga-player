@@ -34,6 +34,15 @@ class PreflightTests(unittest.TestCase):
         self.assertTrue(result.html)
         self.assertFalse(result.media)
 
+    def test_html_body_is_page_without_html_content_type(self):
+        response = SimpleNamespace(status_code=200, is_success=True,
+                                   headers={"content-type": "text/plain"},
+                                   content=b"<!DOCTYPE html><html><body>embed</body></html>")
+        with self._patch_client(response):
+            result = probe(PlayRequest("https://example.com/video"))
+        self.assertTrue(result.html)
+        self.assertFalse(result.media)
+
     def test_transport_error(self):
         with self._patch_client(error=httpx.ConnectError("offline")):
             result = probe(PlayRequest("https://example.com/movie.mp4"))

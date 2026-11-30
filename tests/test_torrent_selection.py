@@ -33,6 +33,13 @@ class TorrentSelectionTests(unittest.TestCase):
             torrent.selection.select_file(
                 FakeInfo([FakeEntry("a.txt", 10), FakeEntry("b.txt", 20)]))
 
+    def test_select_rejects_empty_files(self):
+        with self.assertRaises(torrent.TorrentError):
+            torrent.selection.select_file(FakeInfo([FakeEntry("movie.mp4", 0)]))
+        with self.assertRaises(torrent.TorrentError):
+            torrent.selection.select_file(
+                FakeInfo([FakeEntry("movie.mp4", 0)]), 0)
+
     def test_file_priorities(self):
         self.assertEqual(torrent.selection.file_priorities(3, 1), [0, 7, 0])
 

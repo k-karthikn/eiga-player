@@ -96,7 +96,11 @@ class PieceReader:
                 if refresh is not None and now - last_refresh >= config.REFRESH_INTERVAL:
                     refresh()
                     last_refresh = now
-                status = self.handle.status()
+                try:
+                    status = self.handle.status()
+                except Exception as exc:
+                    raise TorrentError(
+                        f"could not query torrent status: {exc}") from exc
                 error = status_error(status) or (self.errors[-1] if self.errors else "")
                 if error:
                     raise TorrentError(f"torrent download failed: {error}")
@@ -207,6 +211,8 @@ class PieceReader:
             except FileNotFoundError:
                 time.sleep(config.POLL_INTERVAL)
                 continue
+            except OSError as exc:
+                raise TorrentError(f"could not read verified torrent bytes: {exc}") from exc
             if not data:
                 raise TorrentError("the torrent file disappeared during playback")
             yield data

@@ -32,14 +32,19 @@ def probe(request: PlayRequest, timeout: float = 5.0) -> ProbeResult:
         return ProbeResult(ok=False, reason=str(exc).strip() or type(exc).__name__)
     content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
     ok = response.status_code in {200, 206} or response.is_success
-    html = "html" in content_type or bool(re.search(r"\.(?:html?|php|aspx?)$",
-                                                      httpx.URL(request.url).path.lower()))
     path = httpx.URL(request.url).path.lower()
-    media = (not html and (content_type.startswith("video/")
-                           or content_type in {"application/octet-stream",
-                                               "application/mp4",
-                                               "application/vnd.apple.mpegurl"}
-                           or path.endswith(tuple(MEDIA_SUFFIXES))))
+    page_path = bool(re.search(r"\.(?:html?|php|aspx?)$", path))
+    media_type = (content_type.startswith("video/")
+                  or content_type in {"application/octet-stream",
+                                      "application/mp4",
+                                      "application/vnd.apple.mpegurl"})
+    media_path = path.endswith(tuple(MEDIA_SUFFIXES))
+    html = "html" in content_type or page_path
+    # Many servers send no content-type, or `text/plain`, for HTML pages.
+    body = (getattr(response, "content", b"") or b"")[:2048].lower()
+    if not media_type and not media_path:
+        html = html or b"<!doctype html" in body or b"<html" in body
+    media = not html and (media_type or media_path)
     return ProbeResult(ok=ok, html=html, media=media,
                        content_type=content_type,
                        reason="" if ok else f"HTTP {response.status_code}")

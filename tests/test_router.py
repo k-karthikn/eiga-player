@@ -70,6 +70,16 @@ class RouterTests(unittest.TestCase):
             self.assertTrue(router.route(request))
         handler.assert_called_once_with("magnet:?xt=x")
 
+    def test_torrent_local_stream_failure_falls_back_to_os_handler(self):
+        stream = torrent_stream()
+        request = PlayRequest("magnet:?xt=x")
+        with patch.object(router.torrent, "open_stream", return_value=stream), \
+             patch.object(router, "_route_one", return_value=False), \
+             patch.object(router.backends, "open_torrent", return_value=True) as handler:
+            self.assertTrue(router.route(request))
+        handler.assert_called_once_with("magnet:?xt=x")
+        self.assertTrue(stream.stopped)
+
     def test_torrent_stream_vlc_failure_uses_mpv(self):
         stream = torrent_stream()
         with patch.object(router.torrent, "open_stream", return_value=stream), \

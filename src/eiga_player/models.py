@@ -59,6 +59,8 @@ def _clean_headers(value: object) -> dict[str, str]:
     for key, item in value.items():
         if not isinstance(key, str) or not isinstance(item, str):
             raise ValueError("header names and values must be strings")
+        if not key:
+            raise ValueError("header names must not be empty")
         if "\r" in key + item or "\n" in key + item:
             continue
         clean[key] = item
@@ -104,6 +106,11 @@ class PlayRequest:
         if not isinstance(self.timeout, int) or isinstance(self.timeout, bool) or self.timeout < 0:
             raise ValueError("timeout must be a non-negative integer.")
         object.__setattr__(self, "url", self.url.strip())
+        if (self.kind == "magnet" and scheme != "magnet"
+                and not (scheme in {"http", "https"}
+                         and Path(urlsplit(self.url).path).suffix.lower()
+                         in TORRENT_SUFFIXES)):
+            raise ValueError("kind=magnet requires a magnet link or .torrent URL.")
         object.__setattr__(self, "headers", _clean_headers(self.headers))
         object.__setattr__(self, "fallbacks", tuple(
             url for url in _clean_fallbacks(self.fallbacks) if url != self.url.strip()))

@@ -41,7 +41,7 @@ def _write(handler: BaseHTTPRequestHandler, data: bytes) -> bool:
     try:
         handler.wfile.write(data)
         return True
-    except (BrokenPipeError, ConnectionResetError):
+    except OSError:
         return False
 
 
@@ -78,7 +78,7 @@ class BrowserPlayer:
             handler.send_header("Access-Control-Allow-Origin", "*")
             handler.end_headers()
             _write(handler, body)
-        except (BrokenPipeError, ConnectionResetError):
+        except OSError:
             pass
 
     def _proxy(self, handler: BaseHTTPRequestHandler, target: str,
@@ -87,6 +87,7 @@ class BrowserPlayer:
         requested_range = handler.headers.get("Range")
         if requested_range:
             headers["Range"] = requested_range
+        responded = False
         try:
             with httpx.Client(follow_redirects=True,
                               timeout=httpx.Timeout(30.0, connect=10.0)) as client:
@@ -97,6 +98,7 @@ class BrowserPlayer:
                     is_hls = ("mpegurl" in content_type.lower()
                               or urlsplit(final).path.lower().endswith(".m3u8"))
                     handler.send_response(response.status_code)
+                    responded = True
                     if is_hls:
                         body = response.read().decode("utf-8", errors="replace")
                         body = rewrite_hls(body, final, self.proxy_url)
@@ -129,6 +131,10 @@ class BrowserPlayer:
             pass
         except (httpx.HTTPError, OSError, ValueError) as exc:
             print(f"[eiga-player] Proxy error: {exc}", file=sys.stderr)
+            if not responded:
+                self._send(handler, 502, "text/plain; charset=utf-8",
+                           b"" if head else f"Proxy error: {exc}".encode(
+                               "utf-8", errors="replace"))
 
     def handler_class(self):
         player = self
