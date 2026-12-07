@@ -80,30 +80,26 @@ jobs:
               fi
             done
 
-            if gh release view "v$version" >/dev/null 2>&1; then
-              release_exists=true
-              version="$source_version"
-              ref="$GITHUB_SHA"
-            else
-              release_exists=false
-              python scripts/set_version.py "$version"
-              git config user.name "github-actions[bot]"
-              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-              if ! git diff --quiet; then
-                git add pyproject.toml src/eiga_player/__init__.py uv.lock
-                git commit -m "chore: release v$version"
-              fi
-              if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
-                echo "Tag v$version already exists on origin; reusing it."
-              elif ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
-                git tag -a "v$version" -m "Release $version"
-                git push origin "refs/tags/v$version"
-                # The pushed tag starts its own build/publish run; skip this one
-                # so two runs cannot race to create the same release.
-                skip=true
-              fi
-              ref="v$version"
+            release_exists=false
+            python scripts/set_version.py "$version"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if ! git diff --quiet; then
+              git add pyproject.toml src/eiga_player/__init__.py uv.lock
+              git commit -m "chore: release v$version"
             fi
+            if ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+              git tag -a "v$version" -m "Release $version"
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
+              echo "Tag v$version already exists on origin; skipping duplicate push."
+            else
+              git push origin "refs/tags/v$version"
+              # The pushed tag starts its own build/publish run; skip this one
+              # so two runs cannot race to create the same release.
+              skip=true
+            fi
+            ref="v$version"
           fi
 
           echo "value=$version" >> "$GITHUB_OUTPUT"
