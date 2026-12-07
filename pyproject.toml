@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eiga-player"
-version = "0.2.0"
+version = "0.2.12"
 description = "Standalone URL player: VLC, mpv and a dedicated player-window fallback"
 readme = "README.md"
 license = "BSD-3-Clause"
