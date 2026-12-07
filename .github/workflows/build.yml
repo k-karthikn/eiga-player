@@ -251,7 +251,6 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ needs.prepare.outputs.version }}
-          target_commitish: ${{ needs.prepare.outputs.ref }}
           generate_release_notes: true
           files: dist/eiga-player-*
 
