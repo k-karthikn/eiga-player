@@ -70,6 +70,17 @@ class WebviewPlayerTests(unittest.TestCase):
         self.assertIn(call("WebKit2", "4.0"), calls)
         self.assertIn(call("Soup", "2.4"), calls)
 
+    def test_linux_without_display_is_unavailable(self):
+        import importlib.util
+
+        real_find = importlib.util.find_spec
+        with patch.dict(webview_player.os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}, clear=False), \
+             patch.object(webview_player.sys, "platform", "linux"), \
+             patch.object(webview_player.importlib.util, "find_spec",
+                          side_effect=lambda name: object() if name == "webview" else real_find(name)), \
+             patch.dict(sys.modules, {"gi": None}):
+            self.assertFalse(webview_player.webview_available())
+
     def test_linux_with_gtk_and_webkit2_is_available(self):
         module, _ = fake_webview()
         gi = fake_gi()

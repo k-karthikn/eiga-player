@@ -43,6 +43,7 @@ class RouterTests(unittest.TestCase):
         with patch.object(router.torrent, "open_stream", return_value=stream) as open_stream, \
              patch.object(router.backends, "open_torrent") as handler, \
              patch.object(router.preflight, "probe") as probe, \
+             patch.object(router.backends, "find_executable", return_value="/usr/bin/vlc"), \
              patch.object(router.backends, "run_vlc", return_value=outcome(True)) as vlc:
             self.assertTrue(router.route(request))
         open_stream.assert_called_once_with(request)
@@ -58,6 +59,7 @@ class RouterTests(unittest.TestCase):
         request = PlayRequest("https://example.com/movie.torrent")
         stream = torrent_stream()
         with patch.object(router.torrent, "open_stream", return_value=stream) as open_stream, \
+             patch.object(router.backends, "find_executable", return_value="/usr/bin/vlc"), \
              patch.object(router.backends, "run_vlc", return_value=outcome(True)):
             self.assertTrue(router.route(request))
         open_stream.assert_called_once_with(request)
@@ -208,7 +210,7 @@ class RouterTests(unittest.TestCase):
         request = PlayRequest("https://example.com/movie.mp4", player="vlc")
         with patch.object(router.preflight, "probe",
                           return_value=ProbeResult(ok=True, media=True)), \
-             patch.object(router.backends, "run_vlc", return_value=outcome(False)) as vlc, \
+             patch.object(router.backends, "run_vlc", return_value=outcome(False, reason="failed")) as vlc, \
              patch.object(router.backends, "run_mpv") as mpv, \
              native_window(), player(True) as window:
             self.assertTrue(router.route(request))

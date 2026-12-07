@@ -27,6 +27,8 @@ def _native_backend_available() -> bool:
             return False
         if not sys.platform.startswith("linux"):
             return True  # Windows WebView2 / macOS Cocoa is handled by pywebview
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return False
         if importlib.util.find_spec("gi") is None:
             return False
         import gi
