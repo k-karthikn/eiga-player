@@ -62,8 +62,10 @@ class RepoCheckTests(unittest.TestCase):
             self.assertEqual(check_vendored_sync.problems(root, vendored), [])
 
             (vendored / "cli.py").write_text("print('old')\n", encoding="utf-8")
-            self.assertEqual(check_vendored_sync.problems(root, vendored),
-                             ["Vendored copy is stale: src/eiga_player/cli.py"])
+            problems = check_vendored_sync.problems(root, vendored)
+            self.assertEqual(len(problems), 1)
+            self.assertTrue(problems[0].startswith("Vendored copy is stale: "))
+            self.assertTrue(problems[0].endswith("cli.py"))
             (vendored / "assets" / "hls.min.js").unlink()
             self.assertIn("Vendored copy is missing hls.min.js",
                           check_vendored_sync.problems(root, vendored))

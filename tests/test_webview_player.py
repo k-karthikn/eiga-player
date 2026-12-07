@@ -40,21 +40,21 @@ class WebviewPlayerTests(unittest.TestCase):
             return object() if name == "webview" else None
         with patch.object(webview_player.sys, "platform", "linux"), \
              patch.object(webview_player.importlib.util, "find_spec", side_effect=find_spec), \
-             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+             patch.dict(webview_player.os.environ, {"EIGA_NO_WEBVIEW": "", "DISPLAY": ":0"}, clear=False):
             self.assertFalse(webview_available())
 
     def test_linux_without_webkit2_typelib_is_unavailable(self):
         with patch.object(webview_player.sys, "platform", "linux"), \
              patch.object(webview_player.importlib.util, "find_spec", return_value=object()), \
              patch.dict(sys.modules, {"gi": fake_gi(reject={"WebKit2"})}), \
-             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+             patch.dict(webview_player.os.environ, {"EIGA_NO_WEBVIEW": "", "DISPLAY": ":0"}, clear=False):
             self.assertFalse(webview_available())
 
     def test_linux_without_soup_typelib_is_unavailable(self):
         with patch.object(webview_player.sys, "platform", "linux"), \
              patch.object(webview_player.importlib.util, "find_spec", return_value=object()), \
              patch.dict(sys.modules, {"gi": fake_gi(reject={"Soup"})}), \
-             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+             patch.dict(webview_player.os.environ, {"EIGA_NO_WEBVIEW": "", "DISPLAY": ":0"}, clear=False):
             self.assertFalse(webview_available())
 
     def test_linux_with_webkit2_4_0_fallback_is_available(self):
@@ -63,7 +63,7 @@ class WebviewPlayerTests(unittest.TestCase):
         with patch.object(webview_player.sys, "platform", "linux"), \
              patch.object(webview_player.importlib.util, "find_spec", return_value=object()), \
              patch.dict(sys.modules, {"gi": gi, "webview": module}), \
-             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+             patch.dict(webview_player.os.environ, {"EIGA_NO_WEBVIEW": "", "DISPLAY": ":0"}, clear=False):
             self.assertTrue(webview_available())
         calls = gi.require_version.call_args_list
         self.assertIn(call("Gdk", "3.0"), calls)
@@ -87,7 +87,7 @@ class WebviewPlayerTests(unittest.TestCase):
         with patch.object(webview_player.sys, "platform", "linux"), \
              patch.object(webview_player.importlib.util, "find_spec", return_value=object()), \
              patch.dict(sys.modules, {"gi": gi, "webview": module}), \
-             patch.dict(os.environ, {"EIGA_NO_WEBVIEW": ""}):
+             patch.dict(webview_player.os.environ, {"EIGA_NO_WEBVIEW": "", "DISPLAY": ":0"}, clear=False):
             self.assertTrue(webview_available())
         calls = gi.require_version.call_args_list
         self.assertIn(call("Gtk", "3.0"), calls)
