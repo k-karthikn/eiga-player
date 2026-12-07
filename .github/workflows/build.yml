@@ -182,7 +182,7 @@ jobs:
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            archive=$(pyi-archive_viewer -l dist/eiga-player)
+            archive=$(uv run pyi-archive_viewer -l dist/eiga-player)
             for lib in libssl.so libcrypto.so gio_modules/libgiognutls.so \
               libgnutls.so libhogweed.so libnettle.so libp11-kit.so \
               libidn2.so libunistring.so libtasn1.so libgmp.so \
@@ -205,7 +205,7 @@ jobs:
               exit 1
             }
           else
-            archive=$(pyi-archive_viewer -l dist/eiga-player.exe)
+            archive=$(uv run pyi-archive_viewer -l dist/eiga-player.exe)
             grep -qi 'libssl-3.dll' <<<"$archive"
             grep -qi 'libcrypto-3.dll' <<<"$archive"
             grep -qi 'libtorrent' <<<"$archive" || {
