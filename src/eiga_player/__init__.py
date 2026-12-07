@@ -9,6 +9,6 @@ from .models import PlayRequest
 from .router import route
 from .router import route as play
 
-__version__ = "0.2.0"
+__version__ = "0.2.17"
 
 __all__ = ["PlayRequest", "play", "route", "__version__"]
