@@ -83,6 +83,7 @@ class PlayRequest:
     headers: dict[str, str] = field(default_factory=dict)
     cookies: str = ""
     kind: str = "media"
+    player: str = "auto"
     timeout: int = 0
     verbose: bool = False
     fallbacks: tuple[str, ...] = ()
@@ -103,6 +104,8 @@ class PlayRequest:
             raise ValueError(f"Unsupported URL scheme: {scheme or '(none)'}")
         if self.kind not in {"media", "stream", "magnet"}:
             raise ValueError("kind must be media, stream or magnet.")
+        if self.player not in {"auto", "vlc", "mpv"}:
+            raise ValueError("player must be auto, vlc or mpv.")
         if not isinstance(self.timeout, int) or isinstance(self.timeout, bool) or self.timeout < 0:
             raise ValueError("timeout must be a non-negative integer.")
         object.__setattr__(self, "url", self.url.strip())
@@ -191,6 +194,7 @@ class PlayRequest:
             headers=data.get("headers", {}),
             cookies=data.get("cookies", ""),
             kind=data.get("kind", "media"),
+            player=data.get("player", "auto"),
             timeout=data.get("timeout", 0),
             verbose=bool(data.get("verbose", False)),
             fallbacks=data.get("fallbacks", data.get("candidates", ())),

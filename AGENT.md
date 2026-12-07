@@ -20,15 +20,18 @@ the bundled libtorrent engine streams magnets and `.torrent` URLs locally.
 - `tests/` unittest · `scripts/set_version.py` · `scripts/check_bundle_modules.py` · `.github/workflows/build.yml`
 
 ## Behavior
-YouTube → mpv. Other URLs → VLC → mpv → webview window, except that cookies or
-custom headers skip VLC (it cannot send them). A media suffix wins over page-path
-heuristics, so `/watch/movie.mp4` is still media. Embed/watch pages load directly
-in that window; direct media/HLS uses the loopback `<video>` proxy. Magnets
-and HTTP(S) `.torrent` URLs → bundled libtorrent → tokenized loopback HTTP stream →
-VLC/mpv/window; the OS torrent handler is only the engine-failure fallback. System
-browser only if webview fails. The CLI detaches by default; `--no-detach` waits in
-the terminal. Torrent Range requests wait for slow pieces instead of returning 503.
-`kind` is `media|stream|magnet`; there is no `mode` flag.
+YouTube → mpv by default (or VLC when forced with `--vlc`). Direct media/HLS
+defaults to VLC-only when VLC is installed; if VLC is missing, fall back to mpv.
+When VLC is installed, a close/failure is treated as the end of the attempt (no
+mpv/webview fallback) to avoid reopening after intentional close. Cookies/custom
+headers use mpv by default because VLC cannot send them. `--vlc` / `--mpv` force a
+single player. Embed/watch pages (webstreams) keep the existing webview-window
+behavior, with browser fallback as before. Magnets and HTTP(S) `.torrent` URLs →
+bundled libtorrent → tokenized loopback HTTP stream, then the same media rules;
+the OS torrent handler is only the engine-failure fallback. The CLI detaches by
+default; `--no-detach` waits in the terminal. Torrent Range requests wait for slow
+pieces instead of returning 503. `kind` is `media|stream|magnet`; `player` is
+`auto|vlc|mpv`.
 
 ## Commands
 ```bash
@@ -69,8 +72,9 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
   Python 3.10 wheels. Bundle its shared library and hidden imports in the spec.
 - Header fidelity: `PlayRequest.header_dict` decodes `Referer`/`Cookie` case-insensitively
   and adds the dedicated fields only once. VLC cannot carry cookies or arbitrary
-  headers, so the router skips it for those requests; mpv and the loopback proxy send
-  them. A media suffix overrides `/watch/`/`/embed/` page heuristics.
+  headers, so auto mode uses mpv for those requests (unless the user forces VLC);
+  mpv and the loopback proxy send them. A media suffix overrides `/watch/`/`/embed/`
+  page heuristics.
 - HLS detection in the player page must inspect the signed proxy URL's `u` parameter;
   testing the proxy URL string itself misses `.m3u8` because it is query-encoded.
 - Version is in `pyproject.toml`, `src/eiga_player/__init__.py` and `uv.lock`;
@@ -88,9 +92,11 @@ Binary: `dist/eiga-player` / `dist/eiga-player.exe`. Overrides: `EIGA_VLC`,
   `WebKit2` 4.0 + `Soup` 2.4 fallback. Checking `WebKit` or just `webview` gives
   false results and pywebview prints GTK/Qt tracebacks before falling back.
 - The candidate list (`--fallback` / JSON `fallbacks`) is inherited metadata:
-  candidates share the primary URL's title/referer/headers/cookies. Advance only
-  on a detectable failure; a normal player close is success and the browser
-  handoff is for the final candidate. Never add provider-specific URLs here.
+  candidates share the primary URL's title/referer/headers/cookies/player. Advance only
+  on an eligible detectable failure; a normal player close is success. When VLC is
+  selected/available in auto mode, VLC close/failure ends the attempt (no mpv/webview
+  fallback) to avoid reopening. The browser handoff is for the final candidate. Never
+  add provider-specific URLs here.
 - Update README and tests with behavior changes. When vendored into `eiga-cli`,
   sync the changed module there too; `check_vendored_sync.py` reports drift and
   `--strict` turns it into a failure.

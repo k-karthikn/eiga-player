@@ -14,13 +14,15 @@ class CliTests(unittest.TestCase):
         self.assertEqual(request.title, "Leo")
         self.assertEqual(request.headers["User-Agent"], "test")
         self.assertEqual(request.referer, "https://example.com/")
+        self.assertEqual(request.player, "auto")
 
     def test_json_overrides(self):
-        payload = json.dumps({"url": "https://example.com/x.mp4", "title": "Old"})
+        payload = json.dumps({"url": "https://example.com/x.mp4", "title": "Old", "player": "mpv"})
         with patch("sys.stdin", io.StringIO(payload)):
             request = build_request(["--json", "-", "--title", "New", "--timeout", "3"])
         self.assertEqual(request.title, "New")
         self.assertEqual(request.timeout, 3)
+        self.assertEqual(request.player, "mpv")
 
     def test_repeatable_fallbacks(self):
         request = build_request(["https://example.com/watch", "--kind", "stream",
@@ -28,6 +30,12 @@ class CliTests(unittest.TestCase):
                                  "--fallback", "https://b.example/embed"])
         self.assertEqual(("https://a.example/embed", "https://b.example/embed"),
                          request.fallbacks)
+
+    def test_player_flags(self):
+        request = build_request(["--vlc", "https://example.com/x.mp4"])
+        self.assertEqual(request.player, "vlc")
+        request = build_request(["--mpv", "https://example.com/x.mp4"])
+        self.assertEqual(request.player, "mpv")
 
     def test_json_fallbacks_extend_cli_fallbacks(self):
         payload = json.dumps({"url": "https://example.com/watch", "kind": "stream",

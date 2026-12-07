@@ -15,10 +15,12 @@ class PlayRequestTests(unittest.TestCase):
             "headers": {"User-Agent": "test"},
             "cookies": "a=b",
             "kind": "media",
+            "player": "vlc",
         }))
         self.assertEqual(request.title, "Leo")
         self.assertEqual(request.header_dict["Referer"], "https://example.com/")
         self.assertEqual(request.header_dict["Cookie"], "a=b")
+        self.assertEqual(request.player, "vlc")
 
     def test_from_json_stdin(self):
         payload = json.dumps({"url": "https://example.com/video.mp4"})
@@ -94,6 +96,10 @@ class PlayRequestTests(unittest.TestCase):
     def test_invalid_timeout(self):
         with self.assertRaises(ValueError):
             PlayRequest("https://example.com/x", timeout=-1)
+
+    def test_invalid_player(self):
+        with self.assertRaises(ValueError):
+            PlayRequest("https://example.com/x", player="potplayer")
 
     def test_fallbacks_are_normalized_and_deduplicated(self):
         request = PlayRequest("https://example.com/watch", fallbacks=[

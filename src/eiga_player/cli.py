@@ -34,6 +34,11 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Alternate URL to try if the previous one fails (repeatable)")
     parser.add_argument("--kind", choices=("media", "stream", "magnet"),
                         help="URL kind: media file, stream page or magnet link")
+    player = parser.add_mutually_exclusive_group()
+    player.add_argument("--vlc", action="store_const", const="vlc", dest="player",
+                        help="Use VLC for media playback")
+    player.add_argument("--mpv", action="store_const", const="mpv", dest="player",
+                        help="Use mpv for media playback")
     parser.add_argument("--timeout", type=int, metavar="SECONDS",
                         help="Auto-close the player window after N seconds; 0 = wait for close")
     parser.add_argument("--verbose", action="store_true",
@@ -75,6 +80,8 @@ def _build_request(args: argparse.Namespace) -> PlayRequest:
             overrides["cookies"] = args.cookies
         if args.kind is not None:
             overrides["kind"] = args.kind
+        if args.player is not None:
+            overrides["player"] = args.player
         if args.timeout is not None:
             overrides["timeout"] = args.timeout
         if args.verbose:
@@ -92,6 +99,7 @@ def _build_request(args: argparse.Namespace) -> PlayRequest:
         headers=extra,
         cookies=args.cookies or "",
         kind=args.kind or "media",
+        player=args.player or "auto",
         timeout=0 if args.timeout is None else args.timeout,
         verbose=args.verbose,
         fallbacks=tuple(args.fallback),

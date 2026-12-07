@@ -7,8 +7,8 @@ from eiga_player.models import PlayRequest
 from eiga_player.preflight import ProbeResult
 
 
-def outcome(success):
-    return SimpleNamespace(success=success)
+def outcome(success, reason=""):
+    return SimpleNamespace(success=success, reason=reason)
 
 
 def player(success):
@@ -80,14 +80,28 @@ class RouterTests(unittest.TestCase):
         handler.assert_called_once_with("magnet:?xt=x")
         self.assertTrue(stream.stopped)
 
-    def test_torrent_stream_vlc_failure_uses_mpv(self):
+    def test_torrent_stream_vlc_failure_does_not_fall_back_to_mpv(self):
         stream = torrent_stream()
         with patch.object(router.torrent, "open_stream", return_value=stream), \
              patch.object(router.preflight, "probe") as probe, \
+             patch.object(router.backends, "find_executable", return_value="/usr/bin/vlc"), \
              patch.object(router.backends, "run_vlc", return_value=outcome(False)), \
-             patch.object(router.backends, "run_mpv", return_value=outcome(True)) as mpv:
+             patch.object(router.backends, "run_mpv") as mpv, \
+             patch.object(router.backends, "open_torrent") as handler:
             self.assertTrue(router.route(PlayRequest("magnet:?xt=x")))
         probe.assert_not_called()
+        mpv.assert_not_called()
+        handler.assert_not_called()
+        self.assertTrue(stream.stopped)
+
+    def test_torrent_stream_uses_mpv_when_vlc_missing(self):
+        stream = torrent_stream()
+        with patch.object(router.torrent, "open_stream", return_value=stream), \
+             patch.object(router.backends, "find_executable", return_value=None), \
+             patch.object(router.backends, "run_vlc") as vlc, \
+             patch.object(router.backends, "run_mpv", return_value=outcome(True)) as mpv:
+            self.assertTrue(router.route(PlayRequest("magnet:?xt=x")))
+        vlc.assert_not_called()
         self.assertEqual(mpv.call_args[0][0].url, stream.url)
         self.assertTrue(stream.stopped)
 
@@ -98,6 +112,14 @@ class RouterTests(unittest.TestCase):
             self.assertTrue(router.route(request))
         mpv.assert_called_once_with(request)
         vlc.assert_not_called()
+
+    def test_youtube_uses_vlc_when_forced(self):
+        request = PlayRequest("https://www.youtube.com/watch?v=x", player="vlc")
+        with patch.object(router.backends, "run_vlc", return_value=outcome(True)) as vlc, \
+             patch.object(router.backends, "run_mpv") as mpv:
+            self.assertTrue(router.route(request))
+        vlc.assert_called_once_with(request)
+        mpv.assert_not_called()
 
     def test_stream_page_uses_webview_window(self):
         request = PlayRequest("https://example.com/watch#watch", kind="stream")
@@ -131,10 +153,39 @@ class RouterTests(unittest.TestCase):
         request = PlayRequest("https://example.com/movie.mp4")
         with patch.object(router.preflight, "probe",
                           return_value=ProbeResult(ok=True, media=True)), \
-             patch.object(router.backends, "run_vlc", return_value=outcome(True)):
+             patch.object(router.backends, "find_executable", return_value="/usr/bin/vlc"), \
+             patch.object(router.backends, "run_vlc", return_value=outcome(True)) as vlc, \
+             patch.object(router.backends, "run_mpv") as mpv:
             self.assertTrue(router.route(request))
+        vlc.assert_called_once_with(request)
+        mpv.assert_not_called()
 
-    def test_vlc_is_skipped_when_it_cannot_send_cookies_or_headers(self):
+    def test_vlc_failure_or_close_does_not_fall_back(self):
+        request = PlayRequest("https://example.com/movie.mp4")
+        with patch.object(router.preflight, "probe",
+                          return_value=ProbeResult(ok=True, media=True)), \
+             patch.object(router.backends, "find_executable", return_value="/usr/bin/vlc"), \
+             patch.object(router.backends, "run_vlc", return_value=outcome(False)), \
+             patch.object(router.backends, "run_mpv") as mpv, \
+             native_window(), player(True) as window, \
+             patch.object(router.browser, "BrowserPlayer") as browser:
+            self.assertTrue(router.route(request))
+        mpv.assert_not_called()
+        window.assert_not_called()
+        browser.assert_not_called()
+
+    def test_vlc_missing_falls_back_to_mpv(self):
+        request = PlayRequest("https://example.com/movie.mp4")
+        with patch.object(router.preflight, "probe",
+                          return_value=ProbeResult(ok=True, media=True)), \
+             patch.object(router.backends, "find_executable", return_value=None), \
+             patch.object(router.backends, "run_vlc") as vlc, \
+             patch.object(router.backends, "run_mpv", return_value=outcome(True)) as mpv:
+            self.assertTrue(router.route(request))
+        vlc.assert_not_called()
+        mpv.assert_called_once_with(request)
+
+    def test_cookies_use_mpv_by_default(self):
         request = PlayRequest("https://example.com/movie.mp4", cookies="session=abc")
         with patch.object(router.preflight, "probe",
                           return_value=ProbeResult(ok=True, media=True)), \
@@ -153,19 +204,32 @@ class RouterTests(unittest.TestCase):
             self.assertTrue(router.route(request))
         vlc.assert_not_called()
 
-    def test_vlc_falls_back_to_mpv(self):
-        request = PlayRequest("https://example.com/movie.mp4")
+    def test_forced_vlc_uses_only_vlc(self):
+        request = PlayRequest("https://example.com/movie.mp4", player="vlc")
         with patch.object(router.preflight, "probe",
                           return_value=ProbeResult(ok=True, media=True)), \
-             patch.object(router.backends, "run_vlc", return_value=outcome(False)), \
-             patch.object(router.backends, "run_mpv", return_value=outcome(True)) as mpv:
+             patch.object(router.backends, "run_vlc", return_value=outcome(False)) as vlc, \
+             patch.object(router.backends, "run_mpv") as mpv, \
+             native_window(), player(True) as window:
             self.assertTrue(router.route(request))
+        vlc.assert_called_once_with(request)
+        mpv.assert_not_called()
+        window.assert_not_called()
+
+    def test_forced_mpv_uses_only_mpv(self):
+        request = PlayRequest("https://example.com/movie.mp4", player="mpv")
+        with patch.object(router.preflight, "probe",
+                          return_value=ProbeResult(ok=True, media=True)), \
+             patch.object(router.backends, "run_vlc") as vlc, \
+             patch.object(router.backends, "run_mpv", return_value=outcome(False)) as mpv:
+            self.assertFalse(router.route(request))
+        vlc.assert_not_called()
         mpv.assert_called_once_with(request)
 
-    def test_both_fail_start_webview_window(self):
+    def test_vlc_missing_and_mpv_failure_start_webview_window(self):
         request = PlayRequest("https://example.com/movie.mp4")
         with patch.object(router.preflight, "probe", return_value=ProbeResult(ok=False)), \
-             patch.object(router.backends, "run_vlc", return_value=outcome(False)), \
+             patch.object(router.backends, "find_executable", return_value=None), \
              patch.object(router.backends, "run_mpv", return_value=outcome(False)), \
              native_window(), player(True) as window, \
              patch.object(router.browser, "BrowserPlayer") as browser:
@@ -173,10 +237,10 @@ class RouterTests(unittest.TestCase):
         window.assert_called_once_with(request)
         browser.assert_not_called()
 
-    def test_webview_failure_uses_emergency_browser_for_media(self):
+    def test_vlc_missing_webview_failure_uses_emergency_browser_for_media(self):
         request = PlayRequest("https://example.com/movie.mp4")
         with patch.object(router.preflight, "probe", return_value=ProbeResult(ok=False)), \
-             patch.object(router.backends, "run_vlc", return_value=outcome(False)), \
+             patch.object(router.backends, "find_executable", return_value=None), \
              patch.object(router.backends, "run_mpv", return_value=outcome(False)), \
              native_window(), player(False), \
              patch.object(router.browser, "BrowserPlayer") as browser:

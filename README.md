@@ -12,32 +12,40 @@ those URLs often need.
 
 ## What it handles
 
-1. **YouTube links** → mpv directly, with yt-dlp support built in.
-2. **Direct media / HLS URLs** → VLC first, then mpv if VLC is missing or fails.
-   Requests with cookies or arbitrary headers skip VLC, which cannot send them.
-3. **Embed / watch pages** → opened directly in a dedicated player window. They are
-   detected automatically from `/embed/`, `/watch`, `#watch`, `.html`, etc.; use
-   `--kind stream` if a site's URL needs help.
+1. **YouTube links** → mpv only (default), with yt-dlp support built in.
+2. **Direct media / HLS URLs** (default) → VLC only when VLC is installed.
+   If VLC is missing/unavailable, eiga-player falls back to mpv. If VLC is
+   installed, its close/exit is treated as the end of that attempt (no mpv/webview
+   fallback), so intentionally closing VLC does not reopen playback.
+   Requests with cookies or arbitrary headers use mpv by default, because VLC
+   cannot send them.
+3. **Embed / watch pages (webstreams)** → opened directly in a dedicated player
+   window. They are detected automatically from `/embed/`, `/watch`, `#watch`,
+   `.html`, etc.; use `--kind stream` if a site's URL needs help.
 4. **Magnet links and `.torrent` URLs** → streamed locally through the bundled
-   libtorrent engine, then played by VLC, mpv or the player window as a normal
-   HTTP video URL. Your OS torrent handler is used only if local streaming fails.
-5. If VLC and mpv both fail → a **dedicated player window**:
+   libtorrent engine, then played as a normal local media URL using the same
+   player rules. Your OS torrent handler is used only if local streaming fails.
+5. **Manual player choice:** pass `--vlc` or `--mpv` to force a specific player.
+   When a player is forced, only that player is used for that request.
+6. **Fallback (when no selected media player is available / webstream path):** a
+   dedicated player window is used:
    - a normal OS window (title bar, no URL bar, tabs, or browser toolbar) backed by
      the system webview — WebView2 on Windows, WebKitGTK on Linux;
    - direct media/HLS is served through a small loopback proxy with a minimal
      `<video>` page (bundled `hls.js`), so referer/headers/cookies still reach the
      source.
-6. **Fallback:** if that window cannot start, the URL is opened in your system
-   browser. On Linux, missing PyGObject/WebKitGTK is detected before pywebview
-   is asked to create a window, so no GTK/Qt import tracebacks are printed. If no
-   browser opens either, the URL is printed for manual copying. Stream pages that
-   report `MEDIA_NOT_FOUND` / "Media not found" are treated as failures, so the
-   player can try the next candidate instead of leaving you on a dead embed.
+   If that window cannot start, the URL is opened in your system browser. On Linux,
+   missing PyGObject/WebKitGTK is detected before pywebview is asked to create a
+   window, so no GTK/Qt import tracebacks are printed. If no browser opens either,
+   the URL is printed for manual copying. Stream pages that report
+   `MEDIA_NOT_FOUND` / "Media not found" are treated as failures, so the player can
+   try the next candidate instead of leaving you on a dead embed.
 7. **Candidate list:** repeat `--fallback URL` (or pass `fallbacks` / `candidates`
    in JSON) to try alternate URLs in order. All candidates inherit the request's
-   title, referer, headers and cookies. Only a detectable failure advances to the
-   next candidate; the system-browser handoff is reserved for the final one.
-   Magnets, `.torrent` URLs and YouTube links always use their single-URL behavior.
+   title, referer, headers, cookies and player choice. A detectable/eligible failure
+   advances to the next candidate; the system-browser handoff is reserved for the
+   final one. Magnets, `.torrent` URLs and YouTube links always use their
+   single-URL behavior.
 
 No browser or media player is bundled — the tool uses what your system already has.
 A BSD-licensed `libtorrent` engine is bundled for torrent playback.
@@ -130,6 +138,7 @@ CLI flags override JSON fields.
 | `headers` | Object of HTTP header strings |
 | `cookies` | Cookie header |
 | `kind` | `media` (media file/playlist), `stream` (embed/watch page), or `magnet` |
+| `player` | `auto` (default), `vlc`, or `mpv` |
 | `fallbacks` / `candidates` | Ordered alternate URLs tried when the previous candidate fails |
 | `timeout` | Seconds before the player window auto-closes; `0` = until you close it |
 | `verbose` | Show local proxy request logs |
@@ -146,8 +155,8 @@ it at `0` and close the window yourself.
 usage: eiga-player [-h] [--json PATH] [--title TITLE] [--referer REFERER]
                    [--header NAME: VALUE] [--cookies COOKIES]
                    [--fallback URL] [--kind {media,stream,magnet}]
-                   [--timeout SECONDS] [--verbose] [--detach] [--no-detach]
-                   [--version]
+                   [--vlc] [--mpv] [--timeout SECONDS] [--verbose]
+                   [--detach] [--no-detach] [--version]
                    [url]
 ```
 
