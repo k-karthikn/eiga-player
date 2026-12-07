@@ -92,12 +92,9 @@ jobs:
               git tag -a "v$version" -m "Release $version"
             fi
             if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null 2>&1; then
-              echo "Tag v$version already exists on origin; skipping duplicate push."
+              echo "Tag v$version already exists on origin; reusing it."
             else
               git push origin "refs/tags/v$version"
-              # The pushed tag starts its own build/publish run; skip this one
-              # so two runs cannot race to create the same release.
-              skip=true
             fi
             ref="v$version"
           fi
@@ -213,18 +210,7 @@ jobs:
               exit 1
             }
             python_dll=$(python -c 'import sys; print(f"python{sys.version_info.major}{sys.version_info.minor}.dll")')
-            python -c '
-            import sys
-            from PyInstaller.archive.readers import CArchiveReader
-
-            name = sys.argv[1]
-            data = CArchiveReader("dist/eiga-player.exe").extract(name)
-            if data is None:
-                raise SystemExit(f"Missing {name} in the bundle")
-            if b"UPX!" in data[:4096]:
-                raise SystemExit(f"{name} is UPX-compressed; Wine cannot load it")
-            print(f"{name} is not UPX-compressed")
-            ' "$python_dll"
+            uv run python scripts/check_windows_bundle.py dist/eiga-player.exe "$python_dll"
           fi
 
       - name: Upload binary artifact
@@ -296,43 +282,7 @@ jobs:
         shell: bash
         env:
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          python - <<'PY'
-          import glob
-          import os
-          import re
-          import tarfile
-          import zipfile
-
-          expected = os.environ["EXPECTED_VERSION"]
-
-          wheels = glob.glob("dist/*.whl")
-          if len(wheels) != 1:
-              raise SystemExit(f"Expected one wheel, found {wheels}")
-          with zipfile.ZipFile(wheels[0]) as archive:
-              metadata = next(name for name in archive.namelist()
-                              if name.endswith(".dist-info/METADATA"))
-              wheel_text = archive.read(metadata).decode("utf-8")
-          wheel_match = re.search(r"(?m)^Version: (.+)$", wheel_text)
-          wheel_version = wheel_match.group(1).strip() if wheel_match else "(missing)"
-          if wheel_version != expected:
-              raise SystemExit(f"Wheel version {wheel_version} != {expected}")
-
-          sdists = glob.glob("dist/*.tar.gz")
-          if len(sdists) != 1:
-              raise SystemExit(f"Expected one sdist, found {sdists}")
-          with tarfile.open(sdists[0]) as archive:
-              member = next(item for item in archive.getmembers()
-                            if item.name.endswith("/PKG-INFO"))
-              source = archive.extractfile(member)
-              sdist_text = source.read().decode("utf-8")
-          sdist_match = re.search(r"(?m)^Version: (.+)$", sdist_text)
-          sdist_version = sdist_match.group(1).strip() if sdist_match else "(missing)"
-          if sdist_version != expected:
-              raise SystemExit(f"Sdist version {sdist_version} != {expected}")
-
-          print(f"Wheel and sdist version: {expected}")
-          PY
+        run: uv run python scripts/check_package_version.py
 
       - name: Test sdist clean install
         run: uv run python scripts/check_sdist.py
