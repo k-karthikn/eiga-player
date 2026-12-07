@@ -43,7 +43,7 @@ def problems(root: Path, vendored: Path | None = None) -> list[str]:
         if not mirror.is_file():
             found.append(f"Vendored copy is missing {mirror.name}")
         elif mirror.read_bytes() != path.read_bytes():
-            found.append(f"Vendored copy is stale: {path.relative_to(root)}")
+            found.append(f"Vendored copy is stale: {path.relative_to(root).as_posix()}")
     return found
 
 
