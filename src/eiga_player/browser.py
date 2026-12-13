@@ -12,6 +12,7 @@ import hmac
 import secrets
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
@@ -48,11 +49,22 @@ def _write(handler: BaseHTTPRequestHandler, data: bytes) -> bool:
 class BrowserPlayer:
     """Loopback proxy plus a tiny HTML player, opened in the system browser."""
 
+    # A browser tab cannot tell us it closed, so the page pings while it is open.
+    # This is how long a silent tab is tolerated before playback ends.
+    IDLE_SECONDS = 15.0
+    PING_INTERVAL = 2.0
+
     def __init__(self, request: PlayRequest):
         self.request = request
         self.secret = secrets.token_hex(24)
         self.page_token = secrets.token_hex(24)
         self.target = request.url
+        self._last_seen = time.monotonic()
+        self._stopped = threading.Event()
+
+    def touch(self) -> None:
+        """Record that the player page is still open."""
+        self._last_seen = time.monotonic()
 
     def token(self, url: str) -> str:
         digest = hmac.new(self.secret.encode("utf-8"), url.encode("utf-8"),
@@ -66,7 +78,15 @@ class BrowserPlayer:
         return f"/media?u={quote(url, safe='')}&t={self.token(url)}"
 
     def player_html(self, media_url: str) -> str:
-        return render_player_page(self.request.title, media_url)
+        return render_player_page(self.request.title, media_url,
+                                  ping_url=f"/ping?t={self.page_token}")
+
+    def _watch_idle(self, server: ThreadingHTTPServer) -> None:
+        """Stop serving once the browser tab has been quiet for too long."""
+        while not self._stopped.wait(self.PING_INTERVAL):
+            if time.monotonic() - self._last_seen > self.IDLE_SECONDS:
+                server.shutdown()
+                return
 
     def _send(self, handler: BaseHTTPRequestHandler, status: int,
               content_type: str, body: bytes) -> None:
@@ -162,6 +182,18 @@ class BrowserPlayer:
                 elif path == "/hls.min.js":
                     player._send(self, 200, "application/javascript",
                                  hls_script().encode("utf-8"))
+                elif path == "/ping":
+                    token = params.get("t", [""])[0]
+                    if not hmac.compare_digest(token, player.page_token):
+                        player._send(self, 403, "text/plain", b"Forbidden")
+                        return
+                    player.touch()
+                    try:
+                        self.send_response(204)
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                    except OSError:
+                        pass
                 elif path == "/media":
                     target = params.get("u", [""])[0]
                     token = params.get("t", [""])[0]
@@ -206,9 +238,12 @@ class BrowserPlayer:
             timer = threading.Timer(self.request.timeout, server.shutdown)
             timer.daemon = True
             timer.start()
+        watcher = threading.Thread(target=self._watch_idle, args=(server,), daemon=True)
+        watcher.start()
         try:
             server.serve_forever(poll_interval=0.2)
         finally:
+            self._stopped.set()
             if timer is not None:
                 timer.cancel()
             server.server_close()

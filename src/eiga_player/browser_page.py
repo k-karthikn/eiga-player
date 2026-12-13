@@ -52,10 +52,12 @@ def is_hls_source(media_url: str) -> bool:
 
 
 def render_player_page(title: str, media_url: str, *,
-                       is_hls: bool | None = None) -> str:
+                       is_hls: bool | None = None,
+                       ping_url: str | None = None) -> str:
     """Build the minimal ``<video>`` page served by the loopback proxy."""
     safe_title = html.escape(title)
     source = json.dumps(media_url)
+    ping = json.dumps(ping_url) if ping_url else "null"
     use_hls = is_hls if is_hls is not None else is_hls_source(media_url)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{safe_title}</title>
@@ -66,6 +68,7 @@ def render_player_page(title: str, media_url: str, *,
 <script>
 const source = {source};
 const use_hls = {str(use_hls).lower()};
+const ping = {ping};
 const video = document.getElementById('player');
 if (use_hls && window.Hls && Hls.isSupported()) {{
   const hls = new Hls({{enableWorker: true}});
@@ -74,5 +77,10 @@ if (use_hls && window.Hls && Hls.isSupported()) {{
 }} else {{
   video.src = source;
 }}
+if (ping) {{
+  // A browser tab cannot report that it closed, so it says it is still open.
+  setInterval(() => {{ fetch(ping, {{cache: 'no-store'}}).catch(() => {{}}); }}, 2000);
+}}
 </script></body></html>
 """
+

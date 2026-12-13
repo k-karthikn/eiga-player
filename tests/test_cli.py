@@ -1,9 +1,17 @@
 import io
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from eiga_player.cli import _run_bundled_ytdlp, build_request, main
+from eiga_player import choose, config
+from eiga_player.cli import (
+    _interactive,
+    _run_bundled_ytdlp,
+    build_parser,
+    build_request,
+    main,
+)
 
 
 class CliTests(unittest.TestCase):
@@ -36,6 +44,79 @@ class CliTests(unittest.TestCase):
         self.assertEqual(request.player, "vlc")
         request = build_request(["--mpv", "https://example.com/x.mp4"])
         self.assertEqual(request.player, "mpv")
+        request = build_request(["--player", "browser", "https://example.com/x.mp4"])
+        self.assertEqual(request.player, "browser")
+
+    def test_unknown_player_flag_is_rejected(self):
+        with self.assertRaises(SystemExit), patch("sys.stderr", io.StringIO()):
+            build_request(["--player", "not-a-player", "https://example.com/x.mp4"])
+
+    def test_ask_flags_choose_how_the_menu_is_used(self):
+        args = ["https://example.com/x.mp4"]
+        self.assertFalse(_interactive(build_parser().parse_args(["--no-ask", *args])))
+        with patch.object(choose, "can_prompt", return_value=True):
+            self.assertTrue(_interactive(build_parser().parse_args(args)))
+            self.assertTrue(_interactive(build_parser().parse_args(["--ask", *args])))
+
+    def test_ask_flags_never_prompt_without_a_terminal(self):
+        with patch.object(choose, "can_prompt", return_value=False), \
+             patch("sys.stderr", io.StringIO()) as stderr:
+            self.assertFalse(_interactive(
+                build_parser().parse_args(["--ask", "https://example.com/x.mp4"])))
+        self.assertIn("No terminal", stderr.getvalue())
+
+    def test_json_input_and_env_suppress_the_menu(self):
+        with patch.object(choose, "can_prompt", return_value=True), \
+             patch.dict("os.environ", {"EIGA_NO_PROMPT": "1"}):
+            self.assertFalse(_interactive(
+                build_parser().parse_args(["https://example.com/x.mp4"])))
+        with patch.object(choose, "can_prompt", return_value=True), \
+             patch.dict("os.environ", {}, clear=True):
+            self.assertFalse(_interactive(
+                build_parser().parse_args(["--json", "request.json"])))
+
+    def test_default_player_is_saved_and_exits_without_playing(self):
+        with patch.object(config, "set_default_player",
+                          return_value=Path("/tmp/config.toml")) as saved, \
+             patch("eiga_player.cli.route") as route, \
+             patch("sys.stdout", io.StringIO()) as stdout:
+            self.assertEqual(main(["--default-player", "mpv"]), 0)
+        saved.assert_called_once_with("mpv")
+        route.assert_not_called()
+        self.assertIn("saved in /tmp/config.toml", stdout.getvalue())
+
+    def test_default_player_none_clears_the_saved_choice(self):
+        with patch.object(config, "set_default_player",
+                          return_value=Path("/tmp/config.toml")) as saved, \
+             patch("sys.stdout", io.StringIO()):
+            self.assertEqual(main(["--default-player", "none"]), 0)
+        saved.assert_called_once_with(None)
+
+    def test_show_config_prints_state_and_exits(self):
+        with patch.object(config, "describe", return_value="default: mpv") as describe, \
+             patch("eiga_player.cli.route") as route, \
+             patch("sys.stdout", io.StringIO()) as stdout:
+            self.assertEqual(main(["--show-config"]), 0)
+        describe.assert_called_once_with()
+        route.assert_not_called()
+        self.assertIn("default: mpv", stdout.getvalue())
+
+    def test_the_resolved_target_is_pinned_before_backgrounding(self):
+        with patch.object(config, "default_player", return_value=None), \
+             patch("eiga_player.cli.choose.resolve", return_value="mpv"), \
+             patch("eiga_player.cli.detach.spawn", return_value=True) as spawn:
+            self.assertEqual(main(["https://example.com/x.mp4"]), 0)
+        self.assertEqual("mpv", spawn.call_args.args[0].player)
+
+    def test_a_failed_choice_exits_with_a_usage_error(self):
+        with patch.object(config, "default_player", return_value=None), \
+             patch("eiga_player.cli.choose.resolve",
+                   side_effect=choose.ChoiceError("vlc cannot play this")), \
+             patch("eiga_player.cli.detach.spawn") as spawn, \
+             patch("sys.stderr", io.StringIO()) as stderr:
+            self.assertEqual(main(["https://example.com/x.mp4"]), 2)
+        spawn.assert_not_called()
+        self.assertIn("vlc cannot play this", stderr.getvalue())
 
     def test_json_fallbacks_extend_cli_fallbacks(self):
         payload = json.dumps({"url": "https://example.com/watch", "kind": "stream",

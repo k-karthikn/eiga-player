@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "eiga-player"
-version = "0.2.0"
-description = "Standalone URL player: VLC, mpv and a dedicated player-window fallback"
+version = "0.3.0"
+description = "Standalone URL player: installed media players, the system browser, and a loopback browser player"
 readme = "README.md"
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
@@ -14,8 +14,6 @@ dependencies = [
     "httpx>=0.28.1",
     # Pinned: later 2.0.x releases dropped macOS 14 and some Python 3.10 wheels.
     "libtorrent==2.0.14",
-    "PyGObject>=3.50; sys_platform == 'linux'",
-    "pywebview>=6.2.1",
     "yt-dlp>=2025.1.1",
 ]
 
@@ -40,6 +38,7 @@ select = ["F821"]
 
 [dependency-groups]
 dev = [
+    "packaging>=26.4",
     "pyinstaller>=6.21.0",
     "ruff>=0.9.0",
 ]

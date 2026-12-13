@@ -12,6 +12,7 @@ import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import players
 from .models import YTDLP_FLAG, PlayRequest
 
 
@@ -95,6 +96,21 @@ def find_executable(name: str, override_env: str,
     return None
 
 
+def find_player(spec: players.PlayerSpec) -> str | None:
+    """Locate one registry entry's executable on this machine."""
+    name, *aliases = spec.executables
+    return find_executable(name, spec.env_override, tuple(aliases))
+
+
+def available(request: PlayRequest) -> list[players.PlayerSpec]:
+    """Installed players that can carry everything this request needs."""
+    found = [
+        spec for spec in players.PLAYERS
+        if not players.missing(spec, request) and find_player(spec) is not None
+    ]
+    return sorted(found, key=lambda spec: (spec.priority, players.PLAYERS.index(spec)))
+
+
 def vlc_command(executable: str, request: PlayRequest) -> list[str]:
     command = [executable, "--play-and-exit", "--no-one-instance",
                "--no-loop", "--no-repeat", "--no-video-title-show",
@@ -126,6 +142,42 @@ def mpv_command(executable: str, request: PlayRequest) -> list[str]:
     return command
 
 
+def generic_command(spec: players.PlayerSpec, executable: str,
+                    request: PlayRequest) -> list[str]:
+    """Build a command for a registry entry without a dedicated builder.
+
+    It passes only the metadata the player declared it can send, so a generic
+    player is never handed flags it would reject.
+    """
+    command = [executable, *spec.args]
+    headers = request.header_dict
+    user_agent = headers.get("User-Agent")
+    if user_agent and spec.user_agent_flag:
+        command.append(spec.user_agent_flag.format(value=user_agent))
+    referer = request.referer or headers.get("Referer", "")
+    if referer and spec.referer_flag:
+        command.append(spec.referer_flag.format(value=referer))
+    extra = [f"{key}: {value}" for key, value in headers.items()
+             if key.lower() not in {"user-agent", "referer"}]
+    if extra and spec.headers_flag:
+        command.append(spec.headers_flag.format(
+            value=spec.header_separator.join(extra)))
+    command.append(request.url)
+    return command
+
+
+# Players whose flags need more than the generic template.
+BUILDERS = {"vlc": vlc_command, "mpv": mpv_command}
+
+
+def build_command(spec: players.PlayerSpec, executable: str,
+                  request: PlayRequest) -> list[str]:
+    builder = BUILDERS.get(spec.key)
+    if builder is not None:
+        return builder(executable, request)
+    return generic_command(spec, executable, request)
+
+
 def _ytdlp_shim() -> tuple[tempfile.TemporaryDirectory[str], dict[str, str]]:
     """Expose the bundled yt_dlp Python package as an executable for mpv."""
     import yt_dlp  # noqa: F401  (import failure is the useful error here)
@@ -147,10 +199,14 @@ def _ytdlp_shim() -> tuple[tempfile.TemporaryDirectory[str], dict[str, str]]:
 
 
 def _failed(returncode: int, output: str, elapsed: float,
-            min_seconds: float = 2.0) -> bool:
-    lowered = output.lower()
+            min_seconds: float = 2.0, patterns: bool = True) -> bool:
     if returncode != 0:
         return True
+    if not patterns:
+        # Generic players detach immediately and print nothing useful, so their
+        # exit code is the only signal worth trusting.
+        return False
+    lowered = output.lower()
     if any(pattern in lowered for pattern in FATAL_OUTPUT_PATTERNS):
         return True
     if elapsed < min_seconds and any(pattern in lowered for pattern in FAILURE_PATTERNS):
@@ -159,7 +215,7 @@ def _failed(returncode: int, output: str, elapsed: float,
 
 
 def _run(command: list[str], *, environment: dict[str, str] | None = None,
-         min_seconds: float = 2.0) -> RunOutcome:
+         min_seconds: float = 2.0, patterns: bool = True) -> RunOutcome:
     started = time.monotonic()
     try:
         completed = subprocess.run(command, capture_output=True, text=True,
@@ -168,45 +224,48 @@ def _run(command: list[str], *, environment: dict[str, str] | None = None,
         return RunOutcome(success=False, reason=str(exc))
     elapsed = time.monotonic() - started
     output = "\n".join(part for part in (completed.stdout, completed.stderr) if part)
-    failed = _failed(completed.returncode, output, elapsed, min_seconds)
+    failed = _failed(completed.returncode, output, elapsed, min_seconds, patterns)
     return RunOutcome(success=not failed, returncode=completed.returncode,
                       output=output.strip(), elapsed=elapsed,
                       reason="" if not failed else (output.strip().splitlines() or ["playback failed"])[0])
 
 
-def run_vlc(request: PlayRequest) -> RunOutcome:
-    executable = find_executable("vlc", "EIGA_VLC")
+def run_player(spec: players.PlayerSpec, request: PlayRequest) -> RunOutcome:
+    """Run one registry player, adding the yt-dlp shim where it is supported."""
+    executable = find_player(spec)
     if executable is None:
-        return RunOutcome(success=False, reason="vlc is not installed")
-    outcome = _run(vlc_command(executable, request))
-    if outcome.success:
-        print("[eiga-player] VLC finished playback.")
-    else:
-        print(f"[eiga-player] VLC failed: {outcome.reason}", file=sys.stderr)
-    return outcome
-
-
-def run_mpv(request: PlayRequest) -> RunOutcome:
-    executable = find_executable("mpv", "EIGA_MPV")
-    if executable is None:
-        return RunOutcome(success=False, reason="mpv is not installed")
+        return RunOutcome(success=False, reason=f"{spec.key} is not installed")
     shim: tempfile.TemporaryDirectory[str] | None = None
     environment: dict[str, str] | None = None
-    if request.is_youtube:
+    if spec.ytdl and request.is_youtube:
         try:
             shim, environment = _ytdlp_shim()
         except (ImportError, OSError) as exc:
-            print(f"[eiga-player] yt-dlp unavailable for YouTube: {exc}", file=sys.stderr)
+            print(f"[eiga-player] yt-dlp unavailable for {spec.name}: {exc}",
+                  file=sys.stderr)
     try:
-        outcome = _run(mpv_command(executable, request), environment=environment)
+        # mpv and VLC print recognisable failure text; the rest do not, so only
+        # their exit code is read. Assuming otherwise would make a closed player
+        # look like a failure and reopen playback.
+        outcome = _run(build_command(spec, executable, request),
+                       environment=environment,
+                       patterns=spec.key in BUILDERS)
     finally:
         if shim is not None:
             shim.cleanup()
     if outcome.success:
-        print("[eiga-player] mpv finished playback.")
+        print(f"[eiga-player] {spec.name} finished playback.")
     else:
-        print(f"[eiga-player] mpv failed: {outcome.reason}", file=sys.stderr)
+        print(f"[eiga-player] {spec.name} failed: {outcome.reason}", file=sys.stderr)
     return outcome
+
+
+def run_vlc(request: PlayRequest) -> RunOutcome:
+    return run_player(players.get("vlc"), request)
+
+
+def run_mpv(request: PlayRequest) -> RunOutcome:
+    return run_player(players.get("mpv"), request)
 
 
 def open_torrent(url: str) -> bool:

@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import players
+
 
 # Internal argv markers: the binary doubles as a yt-dlp launcher and as the
 # detached playback child that owns a player window after the CLI returns.
@@ -104,8 +106,9 @@ class PlayRequest:
             raise ValueError(f"Unsupported URL scheme: {scheme or '(none)'}")
         if self.kind not in {"media", "stream", "magnet"}:
             raise ValueError("kind must be media, stream or magnet.")
-        if self.player not in {"auto", "vlc", "mpv"}:
-            raise ValueError("player must be auto, vlc or mpv.")
+        if self.player not in players.TARGET_KEYS:
+            raise ValueError(
+                "player must be auto, browser or one of: " + players.display_names())
         if not isinstance(self.timeout, int) or isinstance(self.timeout, bool) or self.timeout < 0:
             raise ValueError("timeout must be a non-negative integer.")
         object.__setattr__(self, "url", self.url.strip())

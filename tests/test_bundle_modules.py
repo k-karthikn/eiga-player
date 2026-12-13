@@ -22,7 +22,7 @@ class BundleModuleTests(unittest.TestCase):
                    return_value=["eiga_player"]):
             missing = missing_modules(ROOT)
         self.assertIn("eiga_player.router", missing)
-        self.assertIn("eiga_player.webview_player", missing)
+        self.assertIn("eiga_player.players", missing)
 
 
 if __name__ == "__main__":

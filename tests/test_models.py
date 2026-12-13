@@ -99,7 +99,11 @@ class PlayRequestTests(unittest.TestCase):
 
     def test_invalid_player(self):
         with self.assertRaises(ValueError):
-            PlayRequest("https://example.com/x", player="potplayer")
+            PlayRequest("https://example.com/x", player="not-a-player")
+
+    def test_registry_players_are_accepted(self):
+        for key in ("vlc", "mpv", "ffplay", "browser", "auto"):
+            self.assertEqual(PlayRequest("https://example.com/x", player=key).player, key)
 
     def test_fallbacks_are_normalized_and_deduplicated(self):
         request = PlayRequest("https://example.com/watch", fallbacks=[

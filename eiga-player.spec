@@ -10,87 +10,31 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 root = Path(SPECPATH)
 is_windows = sys.platform.startswith('win')
 
-# pywebview ships backends for every OS. Keep only the ones this build can use.
-platforms = {'edgechromium', 'winforms', 'win32', 'mshtml'} if is_windows else {'gtk'}
-unused_platforms = {'cef', 'cocoa', 'qt'} | (
-    {'gtk'} if is_windows else {'edgechromium', 'winforms', 'win32', 'mshtml'}
-)
-
-def keep_hidden(name):
-    if not name.startswith('webview.platforms.'):
-        return True
-    return name.split('.')[2] in platforms
-
-# Filter during collection so unsupported backends (for example Android) are
-# never imported, instead of warning and then being dropped afterwards.
-webview_datas, webview_binaries, webview_hidden = collect_all(
-    'webview', filter_submodules=keep_hidden, on_error='ignore')
 libtorrent_datas, libtorrent_binaries, libtorrent_hidden = collect_all('libtorrent')
-webview_hidden = [name for name in webview_hidden if keep_hidden(name)]
 
-excludes = ['tkinter', 'unittest', 'test', 'tests', 'pydoc']
-excludes += [f'webview.platforms.{name}' for name in sorted(unused_platforms)]
+# There is no embedded webview any more: embed pages use the system browser and
+# media uses an external player or the loopback browser player. Excluding these
+# keeps GTK/WebKitGTK/Qt and their typelibs out of the binary.
+excludes = [
+    'tkinter', 'unittest', 'test', 'tests', 'pydoc',
+    'webview', 'gi', 'PyQt5', 'PyQt6', 'PySide2', 'PySide6',
+]
 
 # Discover package modules from the source tree instead of maintaining a
 # hand-written list: a forgotten module produces a binary that fails at import.
 hiddenimports = (
     collect_submodules('eiga_player')
-    + webview_hidden
     + libtorrent_hidden
-    + [f'webview.platforms.{p}' for p in sorted(platforms)]
     + ['libtorrent']
 )
-if not is_windows:
-    hiddenimports.append('gi')
-
-# PyInstaller has gi hooks for Gtk/Gdk but not for WebKit2 or Soup. Collect only
-# the first available typelib version for each namespace; the OS shared libraries
-# stay external. Probe first so unavailable legacy versions do not emit warnings.
-gi_typelib_datas = []
-if not is_windows:
-    from PyInstaller.utils.hooks.gi import get_gi_typelibs
-
-    def run_python_probe(code):
-        try:
-            return subprocess.run(
-                [sys.executable, '-c', code], stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, check=False).returncode == 0
-        except OSError:
-            return False
-
-    def gi_typelib_available(namespace, version):
-        return run_python_probe(
-            f"import gi; gi.require_version({namespace!r}, {version!r})")
-
-    # JavaScriptCore has no PyInstaller module hook, so adding it as a hidden
-    # import only produces an error. Its typelib is still collected as data.
-    skip_gi_hidden = {'gi.repository.JavaScriptCore'}
-
-    for namespace, versions in (('WebKit2', ('4.1', '4.0')),
-                                ('Soup', ('3.0', '2.4'))):
-        for version in versions:
-            if not gi_typelib_available(namespace, version):
-                continue
-            try:
-                _, datas, hidden = get_gi_typelibs(namespace, version)
-            except Exception:
-                continue
-            for item in datas:
-                if item not in gi_typelib_datas:
-                    gi_typelib_datas.append(item)
-            for name in hidden:
-                if name not in hiddenimports and name not in skip_gi_hidden:
-                    hiddenimports.append(name)
-            break
-
 hiddenimports = list(dict.fromkeys(hiddenimports))
 
 a = Analysis(
     [str(root / 'src' / 'eiga_player' / 'main.py')],
     pathex=[str(root / 'src')],
-    binaries=webview_binaries + libtorrent_binaries,
+    binaries=libtorrent_binaries,
     datas=[(str(root / 'src' / 'eiga_player' / 'assets' / 'hls.min.js'),
-            'eiga_player/assets')] + webview_datas + libtorrent_datas + gi_typelib_datas,
+            'eiga_player/assets')] + libtorrent_datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
@@ -123,14 +67,11 @@ if not is_windows:
             'libssl.so.3', 'libcrypto.so.3', 'libssl.so.4', 'libcrypto.so.4',
         }
 
-    # GTK/WebKitGTK, ICU and icon themes are OS dependencies already installed
-    # for the native window. Shipping them again duplicates ~65 MB in the binary.
-    # Keep Python, stdlib extensions, site-packages, gi bindings and typelibs.
+    # Icon themes, locales and similar host data are not needed by a console
+    # program; shipping them again duplicates several MB in the binary.
     def keep_data(item):
         dest = str(item[0]).replace('\\', '/')
         if dest.startswith(('share/icons/', 'share/themes/', 'share/locale/')):
-            return False
-        if dest.startswith('webview/lib/'):  # Windows WebView2 DLL, useless on Linux
             return False
         return True
 
@@ -144,18 +85,9 @@ if not is_windows:
         # yt-dlp fail with "TLS support is not available" on cleaner Linux hosts.
         if name.startswith(('libssl.so', 'libcrypto.so')):
             return name in needed_ssl_libs
-        # WebKitGTK's network process gets HTTPS from GIO's GNUTLS module.
-        # Without these it uses GDummyTlsBackend and pages show
-        # "TLS support is not available" inside the player window.
-        if name.startswith((
-            'gio_modules/', 'libgnutls.so', 'libhogweed.so', 'libnettle.so',
-            'libp11-kit.so', 'libidn2.so', 'libunistring.so', 'libtasn1.so',
-            'libgmp.so',
-        )):
-            return True
         if '/site-packages/' in source or 'lib-dynload' in source or '/lib/python3.' in source:
             return keep_data((name, src, None))
-        return name.startswith('gi/')
+        return False
 
     a.binaries = [item for item in a.binaries if keep_binary(item)]
     a.datas = [item for item in a.datas if keep_data(item)]
