@@ -1,0 +1,121 @@
+name: Build binaries
+
+# Reusable binary build. Checks out the exact release ref, builds one-file
+# binaries for both targets, runs the bundle checks and uploads assets that
+# already use their final release filenames.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version (X.Y.Z)
+        required: true
+        type: string
+      ref:
+        description: Git ref (tag or commit SHA) to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            runner: ubuntu-latest
+            ext: ""
+          - target: windows-x86_64
+            runner: windows-latest
+            ext: ".exe"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install Linux build tooling
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config python3-dev upx-ucl
+
+      - name: Install dependencies
+        shell: bash
+        run: uv sync --locked
+
+      - name: Build binary
+        shell: bash
+        run: uv run pyinstaller --clean --noconfirm eiga-player.spec
+
+      - name: Check binary version
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          binary="dist/eiga-player${{ matrix.ext }}"
+          actual=$("$binary" --version | tr -d '\r')
+          echo "$actual"
+          if [[ "$actual" != "eiga-player $EXPECTED_VERSION" ]]; then
+            echo "Binary reports '$actual'; expected 'eiga-player $EXPECTED_VERSION'." >&2
+            exit 1
+          fi
+          "$binary" --_yt-dlp --version
+
+      - name: Check bundled libraries
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            archive=$(uv run pyi-archive_viewer -l dist/eiga-player)
+            for lib in libssl.so libcrypto.so; do
+              grep -q "$lib" <<<"$archive" || {
+                echo "Missing bundled library: $lib" >&2
+                exit 1
+              }
+            done
+            grep -qi 'libtorrent' <<<"$archive" || {
+              echo "Missing bundled libtorrent library" >&2
+              exit 1
+            }
+            # The embedded webview is gone: no GTK/WebKitGTK runtime may sneak in.
+            if grep -Eqi 'gi_typelibs/|libwebkit2gtk|libgtk-3' <<<"$archive"; then
+              echo "Binary unexpectedly bundles a webview/GTK runtime" >&2
+              exit 1
+            fi
+          else
+            archive=$(uv run pyi-archive_viewer -l dist/eiga-player.exe)
+            grep -qi 'libssl-3.dll' <<<"$archive"
+            grep -qi 'libcrypto-3.dll' <<<"$archive"
+            grep -qi 'libtorrent' <<<"$archive" || {
+              echo "Missing bundled libtorrent library" >&2
+              exit 1
+            }
+            python_dll=$(python -c 'import sys; print(f"python{sys.version_info.major}{sys.version_info.minor}.dll")')
+            uv run python scripts/check_windows_bundle.py dist/eiga-player.exe "$python_dll"
+          fi
+
+      - name: Rename release asset
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mv "dist/eiga-player${{ matrix.ext }}" \
+             "dist/eiga-player-${VERSION}-${{ matrix.target }}${{ matrix.ext }}"
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: eiga-player-${{ inputs.version }}-${{ matrix.target }}
+          path: dist/eiga-player-${{ inputs.version }}-${{ matrix.target }}${{ matrix.ext }}
+          if-no-files-found: error

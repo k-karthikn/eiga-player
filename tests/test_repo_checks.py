@@ -14,6 +14,7 @@ def load(name: str):
 
 
 check_docs = load("check_docs")
+check_package_version = load("check_package_version")
 check_sdist = load("check_sdist")
 check_vendored_sync = load("check_vendored_sync")
 
@@ -33,6 +34,11 @@ class RepoCheckTests(unittest.TestCase):
                 'name = "eiga-player"\nversion = "3.0.0"\n', encoding="utf-8")
             versions = check_docs.version_declarations(root)
         self.assertEqual(len(set(versions.values())), 3)
+
+    def test_package_version_compares_pep440_equivalents(self):
+        self.assertTrue(check_package_version.same_version("0.3.0rc1", "0.3.0-rc1"))
+        self.assertTrue(check_package_version.same_version("0.3.0", "0.3.0"))
+        self.assertFalse(check_package_version.same_version("0.3.0", "0.3.1"))
 
     def test_find_sdist_requires_exactly_one_archive(self):
         with tempfile.TemporaryDirectory() as temporary:

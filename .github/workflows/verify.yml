@@ -1,0 +1,49 @@
+name: Verify
+
+# Reusable platform-independent verification. Called by ci.yml for pull
+# requests and by release.yml before anything is tagged or published.
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit SHA or ref to verify (defaults to the caller commit)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify source
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Lint GitHub Actions workflows
+        shell: bash
+        run: uvx --from actionlint-py==1.7.12.25 actionlint .github/workflows/*.yml
+
+      - name: Install dependencies
+        shell: bash
+        run: uv sync --locked
+
+      - name: Run checks
+        shell: bash
+        run: |
+          uv run python -m unittest discover -s tests -v
+          uv run python -m compileall -q src
+          uv run python -m ruff check src tests scripts
+          uv run python scripts/check_bundle_modules.py
+          uv run python scripts/check_docs.py
+          uv run python scripts/check_vendored_sync.py

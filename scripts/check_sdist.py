@@ -46,9 +46,9 @@ def check(root: Path | None = None, sdist: Path | None = None) -> str:
         subprocess.run([sys.executable, "-m", "venv", str(venv)], check=True)
         python = (venv / "Scripts" / "python.exe" if os.name == "nt"
                   else venv / "bin" / "python")
-        # httpx is needed to import the library API. Other dependencies are
-        # optional at import time, and installing them would need system GTK
-        # headers on Linux; --no-deps keeps this check about the sdist itself.
+        # httpx is needed to import the library API. yt-dlp and libtorrent are
+        # optional at import time and are only exercised by the player, so
+        # --no-deps keeps this check about the sdist itself.
         subprocess.run([str(python), "-m", "pip", "install", "--quiet",
                         "--disable-pip-version-check", "httpx"], check=True)
         subprocess.run([str(python), "-m", "pip", "install", "--quiet",

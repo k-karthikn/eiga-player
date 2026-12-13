@@ -1,0 +1,228 @@
+name: Release
+
+# One orchestrated release pipeline:
+#   verify -> resolve version (auto-bump on main) -> build binaries
+#          -> GitHub Release -> PyPI
+#
+# A tag pushed with GITHUB_TOKEN does not trigger another workflow, so the
+# tagged commit is built in this same run instead of waiting for a second
+# tag-triggered run.
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Exact version to release (e.g. 0.3.0); empty auto-bumps the patch"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Serialize every release. Two main pushes must not race while bumping tags,
+# and a tag release must not overlap a main release. Newer pending runs are
+# queued, not cancelled mid-release.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify
+    uses: ./.github/workflows/verify.yml
+    with:
+      # On an annotated tag push, github.sha is the tag object, not the commit,
+      # so check out the tag ref instead. Branch pushes still use the exact SHA.
+      ref: ${{ github.ref_type == 'tag' && github.ref || github.sha }}
+
+  prepare:
+    name: Resolve release version
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      ref: ${{ steps.version.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # See the verify job: annotated tag pushes need the tag ref so the
+          # checkout lands on the tagged commit rather than the tag object.
+          ref: ${{ github.ref_type == 'tag' && github.ref || github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - name: Resolve version and tag the release commit
+        id: version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+              echo "Tag '$GITHUB_REF_NAME' is not a vX.Y.Z release tag." >&2
+              exit 1
+            fi
+            ref="v$version"
+            echo "Tag release: $version"
+          else
+            source_version=$(python -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')
+
+            latest=""
+            if latest_tag=$(gh release view --json tagName -q .tagName 2>/dev/null); then
+              latest="$latest_tag"
+            fi
+            git tag -l 'v*' > existing-tags.txt
+
+            args=(--source "$source_version" --latest-release "$latest" \
+                  --tags-file existing-tags.txt)
+            if [[ -n "${REQUESTED_VERSION:-}" ]]; then
+              args+=(--requested "$REQUESTED_VERSION")
+            fi
+            version=$(python scripts/next_version.py "${args[@]}")
+
+            python scripts/set_version.py "$version"
+            git add pyproject.toml src/eiga_player/__init__.py uv.lock
+            if git diff --cached --quiet; then
+              echo "Version files already declare $version."
+            else
+              git commit -m "chore: release v$version"
+            fi
+
+            if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+              echo "Tag v$version already exists locally; refusing to reuse it." >&2
+              exit 1
+            fi
+            git tag -a "v$version" -m "Release $version"
+            git push origin "refs/tags/v$version"
+            ref="v$version"
+            echo "Auto-bumped release: $version"
+          fi
+
+          {
+            echo "version=$version"
+            echo "ref=$ref"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Ensure tagged source declares the release version
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          actual=$(python -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')
+          if [[ "$actual" != "$EXPECTED_VERSION" ]]; then
+            echo "Tag v$EXPECTED_VERSION points at source version $actual." >&2
+            exit 1
+          fi
+
+  build:
+    name: Build binaries
+    needs: [verify, prepare]
+    uses: ./.github/workflows/build-binaries.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      ref: ${{ needs.prepare.outputs.ref }}
+
+  release:
+    name: Publish ${{ needs.prepare.outputs.version }}
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: eiga-player-${{ needs.prepare.outputs.version }}-*
+          path: dist
+          merge-multiple: true
+
+      - name: Validate release assets
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          for asset in "eiga-player-${VERSION}-linux-x86_64" \
+                       "eiga-player-${VERSION}-windows-x86_64.exe"; do
+            if [[ ! -f "dist/$asset" ]]; then
+              echo "Missing release asset: dist/$asset" >&2
+              exit 1
+            fi
+          done
+          ls -l dist
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum eiga-player-* > SHA256SUMS
+
+      - name: Create or update GitHub release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.prepare.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/eiga-player-*
+            dist/SHA256SUMS
+
+  publish-pypi:
+    name: Publish Python package ${{ needs.prepare.outputs.version }} to PyPI
+    needs: [prepare, release]
+    runs-on: ubuntu-latest
+    # PyPI trusted publishing is bound to this workflow filename and the
+    # "pypi" environment. Update the publisher on PyPI if either changes.
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build wheel and sdist
+        run: uv build
+
+      - name: Verify package version
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: uv run python scripts/check_package_version.py
+
+      - name: Test sdist clean install
+        run: uv run python scripts/check_sdist.py
+
+      - name: Upload Python distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-${{ needs.prepare.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

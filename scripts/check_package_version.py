@@ -10,6 +10,16 @@ import sys
 import tarfile
 import zipfile
 
+from packaging.version import InvalidVersion, Version
+
+
+def same_version(actual: str, expected: str) -> bool:
+    """Compare versions with PEP 440 rules (0.3.0-rc1 == 0.3.0rc1)."""
+    try:
+        return Version(actual) == Version(expected)
+    except InvalidVersion:
+        return actual == expected
+
 
 def main() -> int:
     expected = os.environ.get("EXPECTED_VERSION")
@@ -27,7 +37,7 @@ def main() -> int:
         wheel_text = archive.read(metadata).decode("utf-8")
     wheel_match = re.search(r"(?m)^Version: (.+)$", wheel_text)
     wheel_version = wheel_match.group(1).strip() if wheel_match else "(missing)"
-    if wheel_version != expected:
+    if not same_version(wheel_version, expected):
         print(f"Wheel version {wheel_version} != {expected}", file=sys.stderr)
         return 1
 
@@ -45,7 +55,7 @@ def main() -> int:
         sdist_text = source.read().decode("utf-8")
     sdist_match = re.search(r"(?m)^Version: (.+)$", sdist_text)
     sdist_version = sdist_match.group(1).strip() if sdist_match else "(missing)"
-    if sdist_version != expected:
+    if not same_version(sdist_version, expected):
         print(f"Sdist version {sdist_version} != {expected}", file=sys.stderr)
         return 1
 
